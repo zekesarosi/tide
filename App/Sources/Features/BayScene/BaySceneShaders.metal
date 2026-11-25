@@ -14,7 +14,7 @@ struct BayUniforms {
     float4 bounds;      // x minX, y minY, z width, w height (m), of the flow and land textures
     float4 viewport;    // x width px, y height px, z trail width px, w fog distance (m)
     float4 flow;        // x drift seconds this step, y random seed, z real seconds this step, w 1 = reset all particles
-    float4 eval;        // x node count, y constituents, z residual t, w residual on
+    float4 eval;        // x node count, y constituents, z residual t, w residual weight (0 = off)
     float4 eval2;       // x residual lower frame, y upper frame, z history head, w history length
     float4 probe;       // xy probe (m), z probe on, w camera distance (m)
     float4 base;        // x minX, y minY, z width, w height (m), of the base map
@@ -63,9 +63,10 @@ static float2 flowUV(float2 p, constant BayUniforms &U) {
 
 // MARK: - Tide evaluation, once per node per frame
 
-/// η − Z0, u and v at every node from the harmonic constants, the mean and,
-/// when a live forecast is loaded, its residual blended between two hours.
-/// Output: (η − Z0, u east, v north, speed).
+/// η, u and v at every node from the harmonic constants, the mean and, when a
+/// live forecast is loaded, its residual blended between two hours and scaled
+/// by its weight (faded beyond the forecast). η includes Z0, so it is the level
+/// above mean sea level (docs/SFBAY.md). Output: (η, u east, v north, speed).
 kernel void bay_eval(device const half4 *mean   [[buffer(0)]],   // 2 per node: (Z0, dm u0, dm v0, sf u0), (sf v0, 0, 0, 0)
                      device const half2 *zeta   [[buffer(1)]],   // K × N
                      device const half4 *cur    [[buffer(2)]],   // K × N: (u re, u im, v re, v im), the chosen layer
@@ -89,13 +90,14 @@ kernel void bay_eval(device const half4 *mean   [[buffer(0)]],   // 2 per node: 
     }
     float4 m0 = float4(mean[2 * n]), m1 = float4(mean[2 * n + 1]);
     float2 mf = surface != 0 ? float2(m0.w, m1.x) : m0.yz;
+    h += m0.x;
     u += mf.x; v += mf.y;
-    if (U.eval.w > 0.5) {
+    if (U.eval.w > 0) {
         uint lo = uint(U.eval2.x), hi = uint(U.eval2.y);
         float t = U.eval.z;
         float4 a0 = float4(res[2 * (lo * N + n)]), a1 = float4(res[2 * (lo * N + n) + 1]);
         float4 b0 = float4(res[2 * (hi * N + n)]), b1 = float4(res[2 * (hi * N + n) + 1]);
-        float4 r0 = mix(a0, b0, t), r1 = mix(a1, b1, t);
+        float4 r0 = mix(a0, b0, t) * U.eval.w, r1 = mix(a1, b1, t) * U.eval.w;
         h += r0.x;
         float2 rf = surface != 0 ? float2(r0.w, r1.x) : r0.yz;
         u += rf.x; v += rf.y;

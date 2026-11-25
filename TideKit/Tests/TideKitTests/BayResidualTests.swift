@@ -81,6 +81,28 @@ final class BayResidualTests: XCTestCase {
         XCTAssertTrue(r.frameIndex(at: r.end)! == (2, 2, 0))
     }
 
+    func testFadesBeyondTheFrames() throws {
+        let mesh = try mesh()
+        let r = try BayResidual(data: Self.syntheticData(meshID: mesh.meshID), mesh: mesh)
+        let tau = BayResidual.fadeTime
+        XCTAssertEqual(r.weight(at: Self.start + 1_800), 1)
+        XCTAssertEqual(r.weight(at: r.end + tau), exp(-1), accuracy: 1e-12)
+        XCTAssertEqual(r.weight(at: Self.start - tau / 2), exp(-0.5), accuracy: 1e-12)
+        XCTAssertEqual(r.weight(at: r.end + 5 * tau), 0)
+        let after = try XCTUnwrap(r.blend(at: r.end + tau))
+        XCTAssertTrue(after.lower == 2 && after.upper == 2 && after.t == 0)
+        let before = try XCTUnwrap(r.blend(at: Self.start - 3_600))
+        XCTAssertTrue(before.lower == 0 && before.upper == 0)
+        XCTAssertNil(r.blend(at: Self.start - 5 * tau))
+        // Continuous across both edges: no jump where the forecast ends.
+        let node = 2
+        XCTAssertEqual(try XCTUnwrap(r.sample(node: node, at: r.end)).zeta,
+                       try XCTUnwrap(r.sample(node: node, at: r.end + 1)).zeta, accuracy: 1e-4)
+        XCTAssertEqual(try XCTUnwrap(r.sample(node: node, at: Self.start)).zeta,
+                       try XCTUnwrap(r.sample(node: node, at: Self.start - 1)).zeta, accuracy: 1e-4)
+        XCTAssertNil(r.sample(node: node, at: r.end + 5 * tau))
+    }
+
     func testInterpolatesInTimeAndSpace() throws {
         let mesh = try mesh()
         let r = try BayResidual(data: Self.syntheticData(meshID: mesh.meshID), mesh: mesh)
@@ -88,7 +110,9 @@ final class BayResidualTests: XCTestCase {
         let n = try XCTUnwrap(r.sample(node: 2, at: t)) // x = 1, y = 1
         XCTAssertEqual(n.zeta, 0.125 * 1.5 + 0.25, accuracy: 1e-12)
         XCTAssertEqual(n.depthMean.north, -0.375, accuracy: 1e-12)
-        XCTAssertNil(r.sample(node: 2, at: r.end + 60))
+        // Beyond the frames the edge frame fades out (e-folding `fadeTime`).
+        let fadedZeta = try XCTUnwrap(r.sample(node: 2, at: r.end + 60)).zeta
+        XCTAssertEqual(fadedZeta, (0.125 * 2 + 0.25) * exp(-60 / BayResidual.fadeTime), accuracy: 1e-9)
 
         for (x, y) in [(0.3, 0.6), (0.9, 0.2), (0.5, 0.5), (0.01, 0.99)] {
             let lat = M.lat0 + M.size * y, lon = M.lon0 + M.size * x
@@ -98,12 +122,17 @@ final class BayResidualTests: XCTestCase {
             let got = [s.zeta, s.depthMean.east, s.depthMean.north, s.surface.east, s.surface.north]
             for (g, w) in zip(got, want) { XCTAssertEqual(g, w, accuracy: 1e-6) }
 
-            // Totals: harmonic prediction + residual inside the frames, harmonic alone outside.
+            // Totals: harmonic prediction + residual inside the frames; beyond them
+            // the last frame fades out, and once it's gone the harmonic stands alone.
             let tide = try XCTUnwrap(mesh.waterLevel(latitude: lat, longitude: lon, at: t))
             XCTAssertEqual(try XCTUnwrap(r.waterLevel(in: mesh, latitude: lat, longitude: lon, at: t)), tide + want[0], accuracy: 1e-6)
             let later = r.end + 3_600
-            XCTAssertEqual(r.waterLevel(in: mesh, latitude: lat, longitude: lon, at: later),
-                           mesh.waterLevel(latitude: lat, longitude: lon, at: later))
+            let edge = Self.values(2, x, y)[0] * exp(-3_600 / BayResidual.fadeTime)
+            XCTAssertEqual(try XCTUnwrap(r.waterLevel(in: mesh, latitude: lat, longitude: lon, at: later)),
+                           try XCTUnwrap(mesh.waterLevel(latitude: lat, longitude: lon, at: later)) + edge, accuracy: 1e-6)
+            let gone = r.end + 5 * BayResidual.fadeTime
+            XCTAssertEqual(r.waterLevel(in: mesh, latitude: lat, longitude: lon, at: gone),
+                           mesh.waterLevel(latitude: lat, longitude: lon, at: gone))
             let c = try XCTUnwrap(mesh.current(latitude: lat, longitude: lon, at: t, surface: true))
             let total = try XCTUnwrap(r.current(in: mesh, latitude: lat, longitude: lon, at: t, surface: true))
             XCTAssertEqual(total.east, c.east + want[3], accuracy: 1e-6)

@@ -171,7 +171,7 @@ public struct HarmonicPredictor: Sendable {
 
     /// Drops tiny "wiggles" (e.g. double low waters with < 1 cm relief) so
     /// event lists alternate high/low the way published tables do.
-    static func filterInsignificant(_ events: [TideExtreme], minimumRange: Double = 0.01) -> [TideExtreme] {
+    public static func filterInsignificant(_ events: [TideExtreme], minimumRange: Double = 0.01) -> [TideExtreme] {
         var out: [TideExtreme] = []
         for e in events {
             if let last = out.last {

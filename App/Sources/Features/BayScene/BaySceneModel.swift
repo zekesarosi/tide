@@ -18,15 +18,30 @@ struct BayProbe: Identifiable {
     let longitude: Double
     let point: SIMD2<Double>
     let place: Place
+    /// Tide only, relative to the model mean (η − Z0).
     let predictor: HarmonicPredictor?
-    /// Tide-only highs and lows around the scrubber window, worked out once.
-    let events: [TideExtreme]
+    /// Add to η − Z0 for metres above MLLW: the model mean Z0 here plus
+    /// MSL − MLLW (`BayDatum`).
+    let datumOffset: Double
+    /// Height above MLLW (tide plus the live layer where it applies) every
+    /// 6 minutes around the scrubber window, and its highs and lows. Worked
+    /// out when the probe is placed and again when the live layer changes.
+    var levels: TimeSeries = .empty
+    var events: [TideExtreme] = []
 
     func nextEvents(after t: Date, count: Int = 2) -> [TideExtreme] {
         if let first = events.firstIndex(where: { $0.date > t }), events.count - first >= count {
             return Array(events[first..<first + count])
         }
-        return Array((predictor?.extrema(from: t, to: t + 26 * 3_600) ?? []).prefix(count))
+        let tideOnly = (predictor?.extrema(from: t, to: t + 26 * 3_600) ?? []).map {
+            TideExtreme(date: $0.date, height: $0.height + datumOffset, kind: $0.kind)
+        }
+        return Array(tideOnly.prefix(count))
+    }
+
+    /// Height above MLLW at `t`, from `levels` (tide only outside them).
+    func level(at t: Date) -> Double? {
+        levels.value(at: t, maxGap: 900) ?? predictor.map { $0.height(at: t) + datumOffset }
     }
 }
 
@@ -100,7 +115,9 @@ final class BaySceneModel {
     var relief: Relief = .auto
     var probe: BayProbe?
     /// Live forecast residuals (SFBOFS minus the harmonic model), when loaded.
-    var residual: BayResidual?
+    var residual: BayResidual? {
+        didSet { if residual?.cycle != oldValue?.cycle { refreshProbeLevels() } }
+    }
     var liveStatus: String?
     /// Lowers the particle animation's pace (Reduce Motion).
     var calmFlow = false
@@ -127,6 +144,7 @@ final class BaySceneModel {
     func jumpToNow() {
         anchor = Date()
         setTime(anchor)
+        refreshProbeLevels()
     }
 
     /// Whether the live forecast covers an instant.
@@ -134,6 +152,10 @@ final class BaySceneModel {
         guard let r = residual else { return false }
         return t >= r.start && t <= r.end
     }
+
+    /// How much of the live layer applies at an instant: 1 inside the
+    /// forecast, fading to 0 beyond it (`BayResidual.weight(at:)`).
+    func liveWeight(at t: Date) -> Double { residual?.weight(at: t) ?? 0 }
 
     func load() async {
         guard mesh == nil else { return }
@@ -174,17 +196,24 @@ final class BaySceneModel {
 
     // MARK: Values at a point (the probe)
 
+    /// Height above MLLW (m): tide, model mean, datum and the live layer.
     func waterLevel(_ p: BayProbe, at t: Date) -> Double? {
         guard let mesh, case .water(let tri, let w) = p.place else { return nil }
-        var h = mesh.waterLevel(triangle: tri, weights: w, at: t)
-        if let r = residual, let s = r.sample(in: mesh, latitude: p.latitude, longitude: p.longitude, at: t) { h += s.zeta }
+        var h = mesh.waterLevel(triangle: tri, weights: w, at: t) + p.datumOffset
+        if let r = residual, let s = r.sample(in: mesh, triangle: tri, weights: w, at: t) { h += s.zeta }
         return h
+    }
+
+    /// The same level above mean sea level (η, Z0 included), as the GPU
+    /// draws the water surface.
+    func waterLevelAboveMSL(_ p: BayProbe, at t: Date) -> Double? {
+        waterLevel(p, at: t).map { $0 - BayDatum.mslAboveMLLW(latitude: p.latitude, longitude: p.longitude) }
     }
 
     func current(_ p: BayProbe, at t: Date) -> (east: Double, north: Double)? {
         guard let mesh, case .water(let tri, let w) = p.place else { return nil }
         var c = mesh.current(triangle: tri, weights: w, at: t, surface: surfaceCurrents)
-        if let r = residual, let s = r.sample(in: mesh, latitude: p.latitude, longitude: p.longitude, at: t) {
+        if let r = residual, let s = r.sample(in: mesh, triangle: tri, weights: w, at: t) {
             let d = surfaceCurrents ? s.surface : s.depthMean
             c.east += d.east; c.north += d.north
         }
@@ -196,16 +225,44 @@ final class BaySceneModel {
         let c = geometry.projection.coordinate(point)
         let place: BayProbe.Place
         var predictor: HarmonicPredictor?
+        var offset = 0.0
         if let hit = mesh.locate(latitude: c.latitude, longitude: c.longitude) {
             place = .water(triangle: hit.triangle, weights: hit.weights)
             predictor = mesh.waterLevelPredictor(latitude: c.latitude, longitude: c.longitude)
+            offset = mesh.meanValues(triangle: hit.triangle, weights: hit.weights).z0
+                + BayDatum.mslAboveMLLW(latitude: c.latitude, longitude: c.longitude)
         } else {
             let b = geometry.bounds.insetBy(dx: 300, dy: 300)
             let inside = b.contains(CGPoint(x: point.x, y: point.y))
             // West of the Golden Gate everything beyond the box is the Pacific.
             place = inside ? .land : (point.x < Double(geometry.bounds.minX) + 3_000 ? .outside : .land)
         }
-        probe = BayProbe(latitude: c.latitude, longitude: c.longitude, point: point, place: place, predictor: predictor,
-                         events: predictor?.extrema(from: anchor - Self.window - 86_400, to: anchor + Self.window + 2 * 86_400) ?? [])
+        var p = BayProbe(latitude: c.latitude, longitude: c.longitude, point: point, place: place, predictor: predictor,
+                         datumOffset: offset)
+        (p.levels, p.events) = levels(for: p)
+        probe = p
+    }
+
+    /// Re-derives the probe's curve and highs and lows (the live layer or
+    /// the window moved).
+    private func refreshProbeLevels() {
+        guard var p = probe else { return }
+        (p.levels, p.events) = levels(for: p)
+        probe = p
+    }
+
+    /// Height above MLLW every 6 minutes over the scrubber window (plus a
+    /// day either side), tide plus the live layer, and that curve's highs and
+    /// lows, so they agree with the level the probe shows.
+    private func levels(for p: BayProbe) -> (TimeSeries, [TideExtreme]) {
+        guard let mesh, let predictor = p.predictor, case .water(let tri, let w) = p.place else { return (.empty, []) }
+        let tide = predictor.heights(from: anchor - Self.window - 86_400, to: anchor + Self.window + 2 * 86_400, interval: 360)
+        let points = tide.points.map { q -> TimeSeriesPoint in
+            var h = q.value + p.datumOffset
+            if let r = residual, let s = r.sample(in: mesh, triangle: tri, weights: w, at: q.date) { h += s.zeta }
+            return TimeSeriesPoint(date: q.date, value: h)
+        }
+        let series = TimeSeries(points: points)
+        return (series, HarmonicPredictor.filterInsignificant(series.extrema(minimumSeparation: 2 * 3_600), minimumRange: 0.03))
     }
 }

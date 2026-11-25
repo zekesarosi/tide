@@ -21,6 +21,15 @@ final class BayLiveStore {
     @ObservationIgnored private var lastAttempt: Date?
     @ObservationIgnored private let url: URL?
     @ObservationIgnored private let cacheURL: URL
+    /// ETag of the cached file as the server sent it. The workflow often runs
+    /// hours behind the SFBOFS schedule (GitHub delays and skips scheduled
+    /// runs), so the expected cycle is frequently not out yet; comparing the
+    /// ETag with a HEAD request then avoids downloading the same 4 MB again.
+    @ObservationIgnored private var etag: String? {
+        get { UserDefaults.standard.string(forKey: Self.etagKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.etagKey) }
+    }
+    static let etagKey = "BayLive.etag"
 
     /// SFBOFS cycles run at 03/09/15/21 UTC; the workflow publishes ~1 h 40 m
     /// later. Allow a little more before expecting a cycle.
@@ -76,11 +85,20 @@ final class BayLiveStore {
         }
         lastAttempt = now
 
+        // Same file as the one we have? Then there's nothing newer to fetch.
+        if let r = residual, let known = etag, let remote = await Self.remoteETag(url), remote == known {
+            statusText = Self.describe(r)
+            return
+        }
+
         switch await Self.download(url, mesh: mesh) {
-        case .success(let (fresh, bytes)):
+        case .success(let (fresh, bytes, tag)):
             if residual.map({ fresh.cycle > $0.cycle }) ?? true {
                 residual = fresh
                 Self.store(bytes, at: cacheURL)
+                etag = tag
+            } else if let r = residual, fresh.cycle == r.cycle {
+                etag = tag // the same run we already hold
             }
             statusText = residual.map(Self.describe)
         case .failure(let error):
@@ -99,16 +117,27 @@ final class BayLiveStore {
         case decode(Error)
     }
 
-    nonisolated private static func download(_ url: URL, mesh: TideMesh) async -> Result<(BayResidual, Data), Error> {
+    nonisolated private static func download(_ url: URL, mesh: TideMesh) async -> Result<(BayResidual, Data, String?), Error> {
         do {
             var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
             request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
             let (data, response) = try await URLSession.shared.data(for: request)
-            if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw Failure.http(http.statusCode) }
-            return .success((try decode(data, mesh: mesh), data))
+            let http = response as? HTTPURLResponse
+            if let http, http.statusCode != 200 { throw Failure.http(http.statusCode) }
+            return .success((try decode(data, mesh: mesh), data, http?.value(forHTTPHeaderField: "ETag")))
         } catch {
             return .failure(error)
         }
+    }
+
+    /// The asset's current ETag from a HEAD request (after GitHub's redirect
+    /// to its asset host), or nil if the server doesn't say or can't be reached.
+    nonisolated private static func remoteETag(_ url: URL) async -> String? {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.httpMethod = "HEAD"
+        guard let (_, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
+        return http.value(forHTTPHeaderField: "ETag")
     }
 
     nonisolated private static func load(contentsOf file: URL, mesh: TideMesh) async -> BayResidual? {

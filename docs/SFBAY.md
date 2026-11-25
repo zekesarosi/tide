@@ -49,9 +49,13 @@ San Pablo Bay, Suisun and the Delta come later, in the same format.
 | depth-mean current constants | K × N × { f16 u re, f16 u im, f16 v re, f16 v im } (m/s; u east, v north) |
 | surface current constants | K × N × { f16 u re, f16 u im, f16 v re, f16 v im } |
 
-Water level from the file is relative to the model's own mean (`zeta` is
-"above geoid"; Z0 is stored but the app shows η − Z0 as "relative to mean
-sea level" until datums are reconciled).
+Water level from the file is relative to the model's own mean: η − Z0.
+SFBOFS's `zeta` itself (Z0 included) behaves as a level above the 1983–2001
+MSL: Z0 at the gauges (+0.17 to +0.20 m) is close to how far the fit year's
+observed mean stood above that MSL (+0.12 to +0.15 m). The app therefore
+shows η (Z0 included) plus MSL − MLLW from `BayDatum` (inverse-distance
+weighted CO-OPS datums) as metres above MLLW, the same scale as the station
+screens. The scene's level colours are η relative to MSL.
 
 ## `sfbay.residual` (live, version 1, little endian), raw-deflate compressed on the wire
 
@@ -75,7 +79,10 @@ Each value is the model **minus** the tidemesh harmonic prediction
 (including Z0 and the mean currents) at that node and hour. Frames run from
 the cycle's nowcast start (cycle − 6 h) to its last forecast hour (cycle + 48 h),
 so F = 55. Total water and flow = harmonic prediction + residual, linearly
-interpolated in time. Outside the frames, use the harmonic prediction alone.
+interpolated in time. Outside the frames, the nearest edge frame fades out as
+exp(−Δt / 24 h) and is dropped below 1 % (about 4.6 days), so the level doesn't
+jump by the whole surge where the forecast starts and ends
+(`BayResidual.fadeTime`, `blend(at:)`).
 A residual is only valid for the constants it was computed against: when the
 app's tidemesh records a constantsID, a residual with a different (or no)
 constantsID is rejected and the app shows the tide alone until the next run.

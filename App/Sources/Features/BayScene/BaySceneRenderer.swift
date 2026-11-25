@@ -384,8 +384,9 @@ final class BaySceneRenderer: NSObject, MTKViewDelegate {
         particleCamera = camera
         U.motion = SIMD4(reseed, 0, 0, 0)
         U.eval = SIMD4(Float(mesh.nodeCount), Float(min(mesh.constituents.count, Self.maxConstituents)), 0, 0)
-        if let r = model.residual, residualBuffer != nil, let f = r.frameIndex(at: date) {
-            U.eval = SIMD4(U.eval.x, U.eval.y, Float(f.t), 1)
+        if let r = model.residual, residualBuffer != nil, let f = r.blend(at: date) {
+            // w is the residual's weight: 1 inside the forecast, fading beyond it.
+            U.eval = SIMD4(U.eval.x, U.eval.y, Float(f.t), Float(f.weight))
             U.eval2.x = Float(f.lower); U.eval2.y = Float(f.upper)
         }
         historyHead = (historyHead + 1) % Self.trailLength
@@ -481,7 +482,7 @@ final class BaySceneRenderer: NSObject, MTKViewDelegate {
         // Probe ring
         if let probe = model.probe {
             var radius = Float(camera.distance * 0.012)
-            var z = Float(model.waterLevel(probe, at: date) ?? 0) * ex.water + U.scale.w
+            var z = Float(model.waterLevelAboveMSL(probe, at: date) ?? 0) * ex.water + U.scale.w
             enc.setRenderPipelineState(ringPipeline)
             enc.setDepthStencilState(depthRead)
             enc.setVertexBytes(&radius, length: 4, index: 3)

@@ -6,8 +6,9 @@ import Foundation
 ///
 /// Built by `scripts/sfbay/live_residual.py` and published by
 /// `.github/workflows/sfbay-live.yml`. Total water and flow are the harmonic
-/// prediction plus this residual, linearly interpolated in time; outside the
-/// frames the harmonic prediction stands alone.
+/// prediction plus this residual, linearly interpolated in time. Outside the
+/// frames the nearest edge frame fades out with an e-folding time of `fadeTime`,
+/// so the level doesn't jump by the whole surge where the forecast starts and ends.
 public struct BayResidual: Sendable {
     public enum LoadError: Error, Equatable {
         case badHeader
@@ -117,6 +118,32 @@ public struct BayResidual: Sendable {
         return (lower, upper, upper == lower ? 0 : x - Double(lower))
     }
 
+    /// E-folding time of the residual outside its frames. The non-tidal signal
+    /// in the bay (surge, set-up, the seasonal and El Niño anomaly) is mostly
+    /// slow, so the edge frame is a better guess for the next hours than zero.
+    public static let fadeTime: TimeInterval = 24 * 3_600
+    /// Below this weight the residual counts as gone (about 4.6 `fadeTime`s).
+    static let minimumWeight = 0.01
+
+    /// How much of the residual applies at `date`: 1 inside the frames,
+    /// decaying as exp(−Δt / `fadeTime`) beyond either end, 0 once negligible.
+    public func weight(at date: Date) -> Double {
+        let beyond = date < start ? start.timeIntervalSince(date) : max(0, date.timeIntervalSince(end))
+        let w = exp(-beyond / Self.fadeTime)
+        return w < Self.minimumWeight ? 0 : w
+    }
+
+    /// Like `frameIndex(at:)`, plus the residual's weight: outside the frames
+    /// it gives the nearest edge frame and a weight below 1. Nil once the
+    /// weight is negligible.
+    public func blend(at date: Date) -> (lower: Int, upper: Int, t: Double, weight: Double)? {
+        if let f = frameIndex(at: date) { return (f.lower, f.upper, f.t, 1) }
+        let w = weight(at: date)
+        guard w > 0 else { return nil }
+        let edge = date < start ? 0 : frameCount - 1
+        return (edge, edge, 0, w)
+    }
+
     /// The stored values of one node in one frame.
     public func sample(node: Int, frame: Int) -> Sample {
         precondition(node >= 0 && node < nodeCount && frame >= 0 && frame < frameCount)
@@ -127,26 +154,34 @@ public struct BayResidual: Sendable {
         }
     }
 
-    /// One node's residual at `date`, linearly interpolated; nil outside the frames.
+    /// One node's residual at `date`, linearly interpolated and faded beyond
+    /// the frames (`blend(at:)`); nil once the fade has run out.
     public func sample(node: Int, at date: Date) -> Sample? {
-        guard let (lo, hi, t) = frameIndex(at: date) else { return nil }
+        guard let (lo, hi, t, weight) = blend(at: date) else { return nil }
         let a = sample(node: node, frame: lo)
-        if t == 0 { return a }
-        return Self.mix(a, sample(node: node, frame: hi), t)
+        let s = t == 0 ? a : Self.mix(a, sample(node: node, frame: hi), t)
+        return weight == 1 ? s : Self.add(.zero, s, weight)
     }
 
-    /// The residual at a point: barycentric in space (via `mesh.locate`), linear in time.
-    /// Nil outside the mesh or the frames.
+    /// The residual at a point: barycentric in space (via `mesh.locate`), linear
+    /// in time, faded beyond the frames. Nil outside the mesh or once the fade
+    /// has run out.
     public func sample(in mesh: TideMesh, latitude: Double, longitude: Double, at date: Date) -> Sample? {
         guard mesh.nodeCount == nodeCount, mesh.meshID == meshID,
-              let (lo, hi, t) = frameIndex(at: date),
               let (tri, w) = mesh.locate(latitude: latitude, longitude: longitude) else { return nil }
+        return sample(in: mesh, triangle: tri, weights: w, at: date)
+    }
+
+    /// The residual inside a known triangle of `mesh` (as from `mesh.locate`).
+    public func sample(in mesh: TideMesh, triangle tri: Int, weights w: SIMD3<Double>, at date: Date) -> Sample? {
+        guard mesh.nodeCount == nodeCount, mesh.meshID == meshID,
+              let (lo, hi, t, weight) = blend(at: date) else { return nil }
         let corners = mesh.nodes(ofTriangle: tri)
         let nodes = [corners.0, corners.1, corners.2]
         func at(_ frame: Int) -> Sample {
             var s = Sample.zero
             for (k, node) in nodes.enumerated() {
-                s = Self.add(s, sample(node: node, frame: frame), w[k])
+                s = Self.add(s, sample(node: node, frame: frame), w[k] * weight)
             }
             return s
         }
@@ -154,15 +189,15 @@ public struct BayResidual: Sendable {
         return t == 0 ? a : Self.mix(a, at(hi), t)
     }
 
-    /// Total water level (m, η − Z0): harmonic prediction plus the residual
-    /// where the frames cover `date`. Nil outside the mesh.
+    /// Total water level (m, η − Z0): harmonic prediction plus the (faded)
+    /// residual. Nil outside the mesh.
     public func waterLevel(in mesh: TideMesh, latitude: Double, longitude: Double, at date: Date) -> Double? {
         guard let tide = mesh.waterLevel(latitude: latitude, longitude: longitude, at: date) else { return nil }
         return tide + (sample(in: mesh, latitude: latitude, longitude: longitude, at: date)?.zeta ?? 0)
     }
 
     /// Total current (m/s): harmonic prediction (incl. mean flow) plus the
-    /// residual where the frames cover `date`. Nil outside the mesh.
+    /// (faded) residual. Nil outside the mesh.
     public func current(in mesh: TideMesh, latitude: Double, longitude: Double, at date: Date, surface: Bool) -> (east: Double, north: Double)? {
         guard let tide = mesh.current(latitude: latitude, longitude: longitude, at: date, surface: surface) else { return nil }
         guard let r = sample(in: mesh, latitude: latitude, longitude: longitude, at: date) else { return tide }

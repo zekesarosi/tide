@@ -159,7 +159,7 @@ struct BaySceneView: View {
                         if model.colourMode == .level {
                             Text(Fmt.length(-Double(BaySceneRenderer.levelScale), settings.unit, signed: true))
                             Spacer()
-                            Text("mean")
+                            Text("MSL")
                             Spacer()
                             Text(Fmt.length(Double(BaySceneRenderer.levelScale), settings.unit, signed: true))
                         } else if model.colourMode == .depth {
@@ -281,7 +281,16 @@ private struct BaySceneClock: View {
                 let hour = utc.component(.hour, from: r.cycle)
                 return "Live forecast (SFBOFS \(String(format: "%02d", hour))Z run)"
             }
-            return "Tide only · live forecast ends \(r.end.formatted(.relative(presentation: .named)))"
+            // Scrubbed past (or before) the forecast: say where it ends, as a
+            // clock time, since "in 2 days" reads oddly from a scrubbed instant.
+            var style = Date.FormatStyle.dateTime.weekday(.abbreviated).hour().minute()
+            style.timeZone = BaySceneModel.zone
+            let after = model.time > r.end
+            let edge = (after ? r.end : r.start).formatted(style)
+            if model.liveWeight(at: model.time) > 0 {
+                return after ? "Live forecast ended \(edge) · fading out" : "Live forecast starts \(edge) · fading in"
+            }
+            return after ? "Tide only · live forecast ended \(edge)" : "Tide only · live forecast starts \(edge)"
         }
         return "Tide only (harmonic model)"
     }
@@ -370,14 +379,14 @@ private struct BayProbeCard: View {
                 if let h = model.waterLevel(probe, at: t) {
                     let rising = (model.waterLevel(probe, at: t + 300) ?? h) > h
                     HStack(alignment: .lastTextBaseline, spacing: 10) {
-                        Text(Fmt.length(h, unit, signed: true))
+                        Text(Fmt.length(h, unit))
                             .font(Font.cardValue).monospacedDigit()
                         Label(rising ? "Rising" : "Falling", systemImage: rising ? "arrow.up.right" : "arrow.down.right")
                             .font(.subheadline).foregroundStyle(rising ? Theme.swell : Theme.harbor)
                         Spacer()
                         VStack(alignment: .trailing, spacing: 2) {
                             ForEach(probe.nextEvents(after: t), id: \.date) { e in
-                                Text("\(e.kind == .high ? "High" : "Low") \(Self.clock(e.date))")
+                                Text("\(e.kind == .high ? "High" : "Low") \(Self.clock(e.date)) · \(Fmt.length(e.height, unit))")
                                     .font(.caption).monospacedDigit().foregroundStyle(.secondary)
                             }
                         }
@@ -386,12 +395,11 @@ private struct BayProbeCard: View {
                 if let c = model.current(probe, at: t) {
                     currentLine(c)
                 }
-                if let p = probe.predictor {
-                    BayProbeCurve(predictor: p, time: t)
+                if probe.predictor != nil {
+                    BayProbeCurve(probe: probe, time: t)
                         .frame(height: 50)
                 }
-                Text(model.isLive(at: t) ? "Level relative to the model's mean sea level, with the live forecast. Curve: tide only." :
-                        "Level relative to the model's mean sea level. Tide only; weather and river flow not included.")
+                Text(caption(at: t))
                     .font(.caption2).foregroundStyle(.secondary)
             case .land:
                 Text("That's land. Tap the water to read the tide and current there.")
@@ -429,6 +437,14 @@ private struct BayProbeCard: View {
         .accessibilityElement(children: .combine)
     }
 
+    private func caption(at t: Date) -> String {
+        if model.isLive(at: t) { return "Height above MLLW (chart datum, approximate), with NOAA's live forecast." }
+        if model.liveWeight(at: t) > 0 {
+            return "Height above MLLW (chart datum, approximate). Past the live forecast: its surge is faded out over a day or so."
+        }
+        return "Height above MLLW (chart datum, approximate). Tide only; weather and river flow not included."
+    }
+
     static func clock(_ d: Date) -> String {
         var style = Date.FormatStyle.dateTime.hour().minute()
         style.timeZone = BaySceneModel.zone
@@ -440,20 +456,24 @@ private struct BayProbeCard: View {
     }
 }
 
-/// ±12 hours of the tide at the probe, with the scene's instant in the middle.
+/// ±12 hours of the level at the probe (above MLLW, live layer included,
+/// like the reading above it), with the scene's instant in the middle.
 private struct BayProbeCurve: View {
-    let predictor: HarmonicPredictor
+    let probe: BayProbe
     let time: Date
 
     var body: some View {
         Canvas { ctx, size in
             let n = 96
-            let values = (0...n).map { predictor.height(at: time + (Double($0) / Double(n) - 0.5) * 24 * 3_600) }
-            let m = max(values.map(abs).max() ?? 1, 0.05)
-            func y(_ v: Double) -> CGFloat { size.height / 2 - CGFloat(v / m) * (size.height / 2 - 3) }
-            var zero = Path()
-            zero.move(to: CGPoint(x: 0, y: size.height / 2)); zero.addLine(to: CGPoint(x: size.width, y: size.height / 2))
-            ctx.stroke(zero, with: .color(.white.opacity(0.15)), lineWidth: 1)
+            let values = (0...n).map { probe.level(at: time + (Double($0) / Double(n) - 0.5) * 24 * 3_600) ?? 0 }
+            let lo = values.min() ?? 0, hi = values.max() ?? 1
+            let span = max(hi - lo, 0.05)
+            func y(_ v: Double) -> CGFloat { size.height - 3 - CGFloat((v - lo) / span) * (size.height - 6) }
+            if lo < 0, hi > 0 { // MLLW, when the curve crosses it
+                var zero = Path()
+                zero.move(to: CGPoint(x: 0, y: y(0))); zero.addLine(to: CGPoint(x: size.width, y: y(0)))
+                ctx.stroke(zero, with: .color(.white.opacity(0.15)), lineWidth: 1)
+            }
             var line = Path()
             for (i, v) in values.enumerated() {
                 let p = CGPoint(x: size.width * CGFloat(i) / CGFloat(n), y: y(v))
@@ -480,11 +500,11 @@ private struct BaySceneInfoSheet: View {
                     Text("Twice a day the Pacific pours in through the Golden Gate and drains out again. The channel under the bridge is over 100 m deep and only 1.6 km wide, so the current there runs at 3 to 5 knots: the flood fans out across the Central Bay and through Raccoon Strait; the ebb shoots out past Point Bonita as a jet.")
                     Text("Colour is the water level (or the current's speed). The drifting trails follow the current: brighter and warmer where it's faster. They are sped up so you can see them move; the legend says by how much. Depth and water level are exaggerated vertically so you can see them.")
                     SectionLabel("Method")
-                    Text("NOAA's San Francisco Bay Operational Forecast System (SFBOFS, an FVCOM model) was run back over months of hourly output; at every one of its mesh nodes the tide and the currents were fitted as harmonic constituents. Your phone evaluates those constants for any instant, on the GPU, at every node. When the live forecast is available, the model's latest run (minus the tide) is added for the next two days, so wind, river flow and surge show too.")
+                    Text("NOAA's San Francisco Bay Operational Forecast System (SFBOFS, an FVCOM model) was run back over months of hourly output; at every one of its mesh nodes the tide and the currents were fitted as harmonic constituents. Your phone evaluates those constants for any instant, on the GPU, at every node. When the live forecast is available, the model's latest run (minus the tide) is added for the next two days, so wind, river flow and surge show too.; beyond it, that surge fades out over a day or so rather than vanishing at once.")
                     SectionLabel("Sources")
                     Text("NOAA CO-OPS SFBOFS (FVCOM), via NOAA NCEI and CO-OPS THREDDS. Harmonic analysis and the 3D scene: this app.")
                         .foregroundStyle(.secondary)
-                    Text("A model, not a measurement. Levels are relative to the model's own mean sea level, not chart datum. Not for navigation.")
+                    Text("A model, not a measurement. Colours show the level above or below mean sea level; readings are heights above MLLW (chart datum), converted with NOAA's datums at nearby stations, so they're approximate. Not for navigation.")
                         .foregroundStyle(.secondary)
                 }
                 .font(.body)
