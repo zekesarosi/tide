@@ -1,5 +1,6 @@
 # San Francisco Bay live layer: turns NOAA's latest SFBOFS forecast into the
 # non-tidal residual the app adds to its on-device tide model (docs/SFBAY.md),
+# corrected to the San Francisco tide gauge (scripts/sfbay/gauge_correction.py),
 # and publishes it as the asset sfbay.residual.deflate on the release tagged
 # sfbay-live. SFBOFS cycles run at 03/09/15/21 UTC and finish ~1 h 20 m later;
 # this runs ~1 h 40 m after each. A failed run leaves the previous asset in

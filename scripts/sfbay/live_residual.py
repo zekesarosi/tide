@@ -5,7 +5,11 @@ a cycle is complete once its f048 file is listed, ~1 h 20 m after cycle time;
 otherwise the previous cycle is used), reads the core-bay index spans of its
 55 hourly fields files, moves currents to nodes with sfbaymesh (the same
 averaging as the packer), subtracts the tidemesh harmonic prediction and
-writes `sfbay.residual` plus its raw-deflate wire form `sfbay.residual.deflate`.
+corrects the water level to the San Francisco tide gauge over the last 4.5 days
+(gauge_correction.py: a bias and an amplitude rescale, fitted on SFBOFS's own
+nowcast there) and writes `sfbay.residual` plus its raw-deflate wire form
+`sfbay.residual.deflate`. If the gauge or the past nowcasts can't be had, or the
+fit looks wrong, the residual is published uncorrected.
 
 Frames (F = 55, hourly, cycle − 6 h … cycle + 48 h):
     n000 … n006   nowcast, valid at cycle − 6 h + n (n006 is the cycle hour)
@@ -15,7 +19,7 @@ checked against that grid (±1 s; the stored seconds carry float noise).
 
 usage:
     python scripts/sfbay/live_residual.py [--tidemesh App/Resources/Bay/sfbay.tidemesh]
-        [--out DIR] [--cycle YYYYMMDDHH] [--tide-cli PATH] [--workers 6]
+        [--out DIR] [--cycle YYYYMMDDHH] [--tide-cli PATH] [--workers 6] [--no-gauge]
 
 `--tide-cli` is a built tide-cli binary; by default the script builds and runs
 it with `swift run --package-path TideKit --scratch-path build/spm-live`.
@@ -40,6 +44,7 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gauge_correction as gauge  # noqa: E402
 import sfbaymesh as sm  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -51,7 +56,6 @@ STEP = 3600.0
 NOWCAST = 6
 FORECAST = 48
 FRAMES = NOWCAST + 1 + FORECAST  # 55
-SF_GAUGE = (37.8063, -122.4659)  # NOAA 9414290 San Francisco (Presidio)
 
 HEADER = struct.Struct("<4sHHIIdddI4x")  # 48 bytes; the I is the tidemesh constantsID
 
@@ -221,6 +225,7 @@ def main():
     p.add_argument("--cycle", help="YYYYMMDDHH (default: latest complete)")
     p.add_argument("--tide-cli", help="path to a built tide-cli (default: swift run)")
     p.add_argument("--workers", type=int, default=6)
+    p.add_argument("--no-gauge", action="store_true", help="skip the San Francisco gauge correction")
     a = p.parse_args()
 
     t0 = time.time()
@@ -254,6 +259,21 @@ def main():
     print(f"fetched {FRAMES} frames in {time.time() - t0:.0f}s", flush=True)
 
     resid = model - predict(tm, c, s)
+
+    lat, lon = gauge.GAUGE_LATLON
+    k = np.cos(np.radians(lat))
+    sf = int(np.argmin((tm["lat"] - lat) ** 2 + ((tm["lon"] - lon) * k) ** 2))
+    fit = None
+    if not a.no_gauge:
+        try:
+            fit = gauge.fit_for_cycle(cycle)
+        except (RuntimeError, ValueError, OSError) as e:
+            print(f"warning: no gauge correction ({e})", flush=True)
+    if fit:
+        resid[..., 0] += gauge.correction(fit, model[..., 0], tm["mean"][:, 0], tm["mean"][sf, 0])
+        print(f"gauge correction ({gauge.GAUGE}, {fit['hours']} h): bias {fit['bias']:+.3f} m, "
+              f"amplitude ×{1 + fit['slope']:.3f}; window RMS {fit['rms_before']:.3f} → {fit['rms_after']:.3f} m",
+              flush=True)
     bad = ~np.isfinite(resid)
     if bad.any():
         print(f"warning: {bad.sum()} non-finite values set to 0", flush=True)
@@ -270,9 +290,6 @@ def main():
         f.write(wire)
 
     # Summary
-    lat, lon = SF_GAUGE
-    k = np.cos(np.radians(lat))
-    sf = int(np.argmin((tm["lat"] - lat) ** 2 + ((tm["lon"] - lon) * k) ** 2))
     zr = resid[:, sf, 0]
     dm = np.hypot(resid[..., 1], resid[..., 2])
     su = np.hypot(resid[..., 3], resid[..., 4])

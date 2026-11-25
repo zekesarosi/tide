@@ -10,6 +10,7 @@ inputs only. The region, method and file format are fixed by
 | File | Role |
 |---|---|
 | `sfbaymesh.py` | Shared with the live residual job: mesh loading, the region cut, element→node averaging, OPeNDAP spans, meshID, `extract()` of one hour |
+| `gauge_correction.py` | Live job: corrects SFBOFS's water level to the San Francisco gauge (bias + amplitude over 4.5 days) |
 | `fetch.py` | Hourly nowcast fields from the NCEI archive, saved per region node |
 | `analyze.py` | Least-squares fit against TideKit's basis, validation against NOAA |
 | `pack.py` | Writes the `.tidemesh` and checks the round trip |
@@ -111,6 +112,19 @@ OPeNDAP, moves currents to nodes with `sfbaymesh`, checks the region's meshID
 against the tidemesh and each file's valid time against the hourly grid, and
 writes `sfbay.residual` plus `sfbay.residual.deflate` (raw deflate). Values are
 rounded to 2⁻⁸ (~4 mm, ~4 mm/s) so the file deflates to ~4 MB.
+
+Before that, `gauge_correction.py` corrects the water level to the San
+Francisco gauge (9414290). It reads SFBOFS's own nowcast at the gauge from the
+`stations.nowcast` files of the cycles in the last 4.5 days, and CO-OPS's
+6-minute water level above MSL for the same hours, and fits
+`gauge − model ≈ bias + slope · (model − mean)`. Each node then gets the bias
+plus the slope times its level about its own mean (`--no-gauge` skips it). In
+a walk-forward replay of Oct 25 – Nov 25 2026 (window chosen by random search
+on Nov 8–16, scored on Nov 16–25) the RMS error over leads 1–48 h fell from
+10.7 to 6.7 cm at San Francisco, and with the same San Francisco fit from 11.8
+to 8.1 cm at Alameda and 8.8 to 6.6 cm at Richmond. SFBOFS ran 6–8 cm high
+through that month, and its tide about 4 % too large (the fitted slope ranged
+from −0.07 to +0.01).
 
 ```sh
 .venv/bin/python scripts/sfbay/live_residual.py --out out     # ~45 s

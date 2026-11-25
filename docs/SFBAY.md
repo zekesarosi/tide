@@ -76,7 +76,14 @@ After decompression:
 | frames | F × N × { f16 zeta, f16 depth-mean u, f16 depth-mean v, f16 surface u, f16 surface v, f16 0, f16 0, f16 0 } |
 
 Each value is the model **minus** the tidemesh harmonic prediction
-(including Z0 and the mean currents) at that node and hour. Frames run from
+(including Z0 and the mean currents) at that node and hour. The live job
+first corrects the model's water level to the San Francisco gauge (9414290)
+(`scripts/sfbay/gauge_correction.py`): over the 4.5 days before the cycle it
+regresses gauge − nowcast on the nowcast there, `bias + slope · (model −
+mean)`, and adds `bias + slope · (η − Z0 − (mean − Z0 at the gauge))` at every
+node. Currents are not corrected. When the gauge or the past nowcasts are
+missing, or the fit is implausible (|bias| > 0.4 m, |slope| > 0.12, < 72 h of
+data), the residual goes out uncorrected. Frames run from
 the cycle's nowcast start (cycle − 6 h) to its last forecast hour (cycle + 48 h),
 so F = 55. Total water and flow = harmonic prediction + residual, linearly
 interpolated in time. Outside the frames, the nearest edge frame fades out as
