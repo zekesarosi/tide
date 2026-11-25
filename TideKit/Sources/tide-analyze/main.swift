@@ -14,7 +14,8 @@ import TideKit
 //    applied out-of-sample to the window (pressure / wind / tide interaction)
 //  * rolling hindcasts: the app's forecaster replayed every 6 h through the
 //    window with data available at that time (weather forcing is analysed,
-//    so skill is an optimistic bound on real forecasts)
+//    so skill is an optimistic bound on real forecasts). Each run's hourly
+//    forecast (48 h: tide, surge, sigma) is written out under "runs".
 
 let args = Array(CommandLine.arguments.dropFirst())
 guard args.count >= 4, let start = ISO8601DateFormatter().date(from: args[0]),
@@ -29,6 +30,8 @@ let api = APIClient(identity: identity, credentials: InMemoryCredentialStore())
 let coops = NOAACoopsClient(api: api)
 let meteo = OpenMeteoClient(api: api)
 let trainStart = start - 32 * 86_400
+/// Enough analysed weather to cover the training month (Open-Meteo serves up to 92 past days).
+let pastDays = min(92, max(40, Int((Date().timeIntervalSince(trainStart) / 86_400).rounded(.up)) + 1))
 
 func rnd(_ v: Double, _ d: Double = 1000) -> Double { (v * d).rounded() / d }
 func pts(_ s: TimeSeries) -> [[Double]] { s.points.map { [$0.date.timeIntervalSince1970, rnd($0.value)] } }
@@ -53,7 +56,7 @@ for id in stationIDs {
     async let floodA = try? coops.floodThresholds(station: id)
     async let obsA = coops.observedWaterLevels(station: id, from: trainStart, to: end, datum: .mllw)
     async let noaaPredA = coops.predictions(station: id, from: start, to: end, datum: .mllw, intervalMinutes: 6)
-    async let forcingA = meteo.forcing(latitude: station.latitude, longitude: station.longitude, pastDays: 40, forecastDays: 1)
+    async let forcingA = meteo.forcing(latitude: station.latitude, longitude: station.longitude, pastDays: pastDays, forecastDays: 1)
     let (harcon, datums, flood, obs, noaaPred, forcing) = try await (harconA, datumsA, floodA, obsA, noaaPredA, forcingA)
 
     let msl = datums.offset(of: .msl, relativeTo: .mllw) ?? 0
@@ -105,13 +108,18 @@ for id in stationIDs {
     // 5. Rolling hindcasts with the app's forecaster.
     var leadErr: [Int: (model: [Double], persist: [Double], table: [Double])] = [:]
     var hiErr: (model: [Double], table: [Double]) = ([], [])
+    var runs: [[String: Any]] = []
     var issue = start
     var nRuns = 0
     while issue + 24 * 3_600 <= end {
         let f = TotalWaterLevelForecaster.forecast(ForecastInputs(
-            station: station, datum: .mllw, issueTime: issue, horizonHours: 24, astronomical: .harmonic(predictor),
+            station: station, datum: .mllw, issueTime: issue, horizonHours: 48, astronomical: .harmonic(predictor),
             observations: obs.sliced(from: issue - 32 * 86_400, to: issue), forcing: forcing, thresholds: thresholds))
         nRuns += 1
+        runs.append(["issue": issue.timeIntervalSince1970,
+                     "hours": f.surge.filter { $0.date > issue }.map { p in
+                         [p.date.timeIntervalSince1970, rnd(predictor.height(at: p.date)), rnd(p.surge), rnd(p.sigma)]
+                     }])
         let r0 = residual.value(at: issue, maxGap: 3_600) ?? 0
         for lead in [1, 3, 6, 12, 18, 24] {
             let t = issue + Double(lead) * 3_600
@@ -195,6 +203,7 @@ for id in stationIDs {
     st["stats"] = stats
     st["model"] = modelOut
     st["hindcast"] = hind
+    st["runs"] = runs
     st["forcing"] = forc
     stationsOut.append(st)
 }
