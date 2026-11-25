@@ -5,7 +5,8 @@ import TideKit
 //        tide-cli bay      (San Francisco Bay offsets vs 9414290)
 //        tide-cli basis <start> <hours> <step s> <M2,S2,...> <out.csv>   (harmonic basis for offline analysis)
 //        tide-cli bay-point <lat> <lon> [hours]   (SF Bay mesh model at a point; $TIDEMESH or App/Resources/Bay/sfbay.tidemesh)
-// Env:   TIDE_CONTACT (required by api.weather.gov), OPEN_METEO_API_KEY, UK_ADMIRALTY_KEY
+// Env:   TIDE_CONTACT (required by api.weather.gov), OPEN_METEO_API_KEY, UK_ADMIRALTY_KEY,
+//        TIDE_JSON=<path>: also write the station forecast there (total series, events, hourly surge)
 
 let args = CommandLine.arguments.dropFirst()
 if args.first == "basis" {
@@ -70,6 +71,21 @@ do {
     print("\nSurge components (every 12h): date  total = offset + pressure + wind + tide + persistence  | official (weight)")
     for s in f.surge.enumerated().filter({ $0.offset % 12 == 0 }).map(\.element) {
         print("\(df.string(from: s.date)) \(fmt(s.surge)) = \(fmt(s.offsetComponent)) \(fmt(s.pressureComponent)) \(fmt(s.windComponent)) \(fmt(s.tideInteractionComponent)) \(fmt(s.persistenceComponent)) | \(s.officialSurge.map(fmt) ?? "   -  ") (\(String(format: "%.2f", s.officialWeight))) σ=\(fmt(s.sigma))")
+    }
+    if let path = env["TIDE_JSON"] {
+        func r3(_ v: Double) -> Double { (v * 1_000).rounded() / 1_000 }
+        let json: [String: Any] = [
+            "station": station.code, "datum": r.datum.rawValue, "method": f.method.rawValue,
+            "issued": Date().timeIntervalSince1970,
+            "latestObservation": f.latestObservation.map { [$0.date.timeIntervalSince1970, r3($0.value)] as Any } ?? NSNull(),
+            "total": f.total.points.map { [$0.date.timeIntervalSince1970, r3($0.value)] },
+            "events": f.events.map { e -> [String: Any] in
+                ["t": e.date.timeIntervalSince1970, "kind": e.kind == .high ? "high" : "low", "astro": r3(e.astronomical),
+                 "total": r3(e.total), "sigma": r3(e.sigma), "pMinor": e.exceedance[.minor].map { $0 as Any } ?? NSNull()]
+            },
+            "surge": f.surge.map { [$0.date.timeIntervalSince1970, r3($0.surge), r3($0.sigma)] },
+        ]
+        try JSONSerialization.data(withJSONObject: json, options: [.sortedKeys]).write(to: URL(fileURLWithPath: path))
     }
 } catch {
     print("Forecast failed: \((error as? LocalizedError)?.errorDescription ?? "\(error)")")
