@@ -65,13 +65,24 @@ final class AppRouter {
     var bayFocus: BayFocus?
     /// A station to open in the Tides tab (e.g. from a notification).
     var openStationID: String?
-    /// The Tide Globe, shown full screen over any tab.
-    var showingGlobe = false
-    /// San Francisco Bay in 3D, shown full screen over any tab.
-    var showingBayScene = false
+    /// A request for the map to show the ocean tide worldwide (`tideforecast://globe`); consumed by the map.
+    var oceanTideRequest: UUID?
+    /// A request for the map to fly down onto San Francisco Bay's water in 3D
+    /// (`tideforecast://bay3d`); consumed by the map.
+    var baySceneRequest: UUID?
 
     func showBay(code: String? = nil) {
         bayFocus = BayFocus(code: code)
+        tab = .map
+    }
+
+    func showOceanTide() {
+        oceanTideRequest = UUID()
+        tab = .map
+    }
+
+    func showBayScene() {
+        baySceneRequest = UUID()
         tab = .map
     }
 }

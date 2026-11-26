@@ -73,7 +73,7 @@ enum AppGroup {
         return String(url.path.dropFirst())
     }
 
-    /// `tideforecast://globe` opens the Tide Globe.
+    /// `tideforecast://globe` shows the ocean tide on the map (once the Tide Globe; the link stays).
     static func isGlobeURL(_ url: URL) -> Bool {
         url.scheme == urlScheme && url.host == "globe"
     }

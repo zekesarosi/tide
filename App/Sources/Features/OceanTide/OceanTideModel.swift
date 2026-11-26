@@ -83,7 +83,7 @@ struct LandMask: Sendable {
 }
 
 /// What the tide is doing at a point the reader tapped.
-struct GlobeProbe: Identifiable {
+struct OceanTideProbe: Identifiable {
     let id = UUID()
     let latitude: Double
     let longitude: Double
@@ -107,10 +107,10 @@ struct GlobeProbe: Identifiable {
     }
 }
 
-/// State behind the Tide Globe screen.
+/// State behind the map's ocean tide (`OceanTideLayer`, `OceanTidePanel`).
 @MainActor
 @Observable
-final class GlobeModel {
+final class OceanTideModel {
     enum Phase: Equatable { case loading, ready, failed(String) }
 
     /// One constituent to isolate, with a plain-language gloss.
@@ -134,7 +134,7 @@ final class GlobeModel {
     private(set) var atlas: TideAtlas?
     private(set) var land: LandMask?
 
-    /// The instant on the globe as SwiftUI sees it, refreshed ~15 times a
+    /// The instant on the map as SwiftUI sees it, refreshed ~15 times a
     /// second during playback. The renderer reads `liveTime`, which moves
     /// every frame; views that read `time` would otherwise redraw at frame rate.
     private(set) var time = Date()
@@ -145,18 +145,7 @@ final class GlobeModel {
     /// Tide time per second of playback.
     var rate: TimeInterval = 3 * 3_600
     var selection: String?
-    var relief = true
-    var showsStations = true
-    var probe: GlobeProbe?
-    /// A request for the camera to fly somewhere; the renderer consumes it.
-    struct FlyRequest: Equatable {
-        let latitude: Double
-        let longitude: Double
-        let id = UUID()
-    }
-    var flyRequest: FlyRequest?
-    /// Where the camera starts.
-    var initialFocus: (latitude: Double, longitude: Double) = (30, -45)
+    var probe: OceanTideProbe?
 
     /// The scrubber spans a spring–neap fortnight either side of now; playback loops over it.
     static let window: TimeInterval = 7 * 86_400
@@ -194,7 +183,7 @@ final class GlobeModel {
         Bundle.main.url(forResource: name, withExtension: ext) ?? Bundle.main.url(forResource: name, withExtension: ext, subdirectory: "Globe")
     }
 
-    /// Called every display frame by the renderer.
+    /// Called every frame the map draws, by the layer.
     func advance(_ dt: TimeInterval) {
         guard playing else {
             if time != liveTime { time = liveTime }
@@ -225,7 +214,7 @@ final class GlobeModel {
         let semi = cons.filter { $0.name.hasSuffix("2") }.reduce(0) { $0 + $1.amplitude }
         let diurnal = cons.filter { $0.name.hasSuffix("1") }.reduce(0) { $0 + $1.amplitude }
         let predictor = cons.isEmpty ? nil : HarmonicPredictor(constituents: cons)
-        probe = GlobeProbe(
+        probe = OceanTideProbe(
             latitude: latitude, longitude: longitude,
             predictor: predictor,
             dominant: cons.max { $0.amplitude < $1.amplitude },

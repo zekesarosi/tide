@@ -70,7 +70,7 @@ final class BaySceneBenchmark {
             measureFrom = now + Self.warmup
         }
         if !rusageTaken, now >= measureFrom {
-            rusageStart = GlobeBenchmark.processCPUSeconds()
+            rusageStart = Self.processCPUSeconds()
             rusageTaken = true
         }
         camera.heading += Self.phases[i].spin * dt
@@ -89,7 +89,7 @@ final class BaySceneBenchmark {
 
     private func finishPhase(now: CFTimeInterval) {
         let span = now - measureFrom
-        let cpu = (GlobeBenchmark.processCPUSeconds() - rusageStart) / max(span, 0.001) * 100
+        let cpu = (Self.processCPUSeconds() - rusageStart) / max(span, 0.001) * 100
         func avg(_ a: [Double]) -> Double { a.isEmpty ? 0 : a.reduce(0, +) / Double(a.count) }
         func p95(_ a: [Double]) -> Double { a.isEmpty ? 0 : a.sorted()[min(a.count - 1, Int(Double(a.count) * 0.95))] }
         let fps = Double(frames) / max(span, 0.001)
@@ -106,5 +106,12 @@ final class BaySceneBenchmark {
         print(out)
         fflush(stdout)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { exit(0) }
+    }
+
+    static func processCPUSeconds() -> Double {
+        var u = rusage()
+        getrusage(RUSAGE_SELF, &u)
+        func s(_ t: timeval) -> Double { Double(t.tv_sec) + Double(t.tv_usec) / 1_000_000 }
+        return s(u.ru_utime) + s(u.ru_stime)
     }
 }

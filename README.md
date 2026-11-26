@@ -43,13 +43,20 @@ Highlights:
   high- and low-water lag and range ratio against the San Francisco radar gauge
   (9414290), averaged over 59 days of on-device predictions with the spread,
   plus the observed lag from two weeks of gauge data. Bay station screens
-  and `tideforecast://bay` fly the map there.
-* **Tide Globe.** The whole ocean's astronomical tide on a 3D Earth, rendered
-  in Metal. Every pixel sums eight constituents from the NASA GOT4.10c atlas
-  (0.5°) under the real Sun and Moon, with real sidereal time for the stars. High water sweeps around
-  the amphidromes. Isolate M2, S2, N2, K1 or O1 to see each one's cotidal
-  lines, and tap the sea to read the tide there, with a link to the nearest
-  gauge. Open it from the Map tab or `tideforecast://globe`.
+  and `tideforecast://bay` fly the map there. Zoom in further, over the Golden
+  Gate and the Central Bay, and the water itself grows out of the map in 3D:
+  the seafloor, the tide's level and the currents drifting, from a harmonic
+  model of NOAA's SFBOFS (plus its live forecast), drawn in Metal inside the
+  map's own frame, so it moves with the map's pinch, tilt and turn. Tap the
+  water to read the tide and current there. `tideforecast://bay3d` flies in.
+* **Ocean tide.** The whole ocean's astronomical tide, live on the Map tab's
+  water. Eight constituents from the NASA GOT4.10c atlas (0.5°) are summed in
+  Metal for the moment on the clock, and drawn inside MapLibre's own pass over
+  the map's water, so they keep to the map's coastlines. High water sweeps
+  around the amphidromes; the points under the Moon and Sun are marked.
+  Isolate M2, S2, N2, K1 or O1 to see each one's cotidal lines, and tap the sea
+  to read the tide there, with a link to the nearest gauge. Turn it on with the
+  map's "Ocean tide" button, or `tideforecast://globe`.
 * **Context.** NWS coastal flood and storm surge alerts are shown. When a tropical
   cyclone is within 1,000 km, uncertainty is inflated and a warning appears.
   Statistical surge models are unreliable in hurricanes, so the app defers to NHC.
@@ -132,6 +139,7 @@ TIDE_CONTACT=you@example.com swift run tide-analyze 2026-10-26T07:00:00Z 2026-11
 | Open-Meteo | Sea-level pressure + 10 m wind (past 33 days + forecast) | None for non-commercial use; commercial `apikey` (query) via `customer-api` host |
 | DFO IWLS (Canada) | Stations, predictions, observations, forecasts | None (rate-limited; requests are paced) |
 | UK Admiralty Tidal API | UK stations + 7-day tidal events | `Ocp-Apim-Subscription-Key` header (required) |
+| OpenFreeMap (tiles.openfreemap.org) | Map tab basemap tiles (OpenStreetMap data), drawn by MapLibre Native | None |
 
 How keys are handled:
 

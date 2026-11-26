@@ -30,24 +30,12 @@ struct BayProbe: Identifiable {
     }
 }
 
-/// A label placed on screen by the renderer.
-struct BayPlacedLabel: Identifiable, Equatable {
-    let id: String
-    let point: CGPoint
-    let isWater: Bool
-}
-
 /// Things the renderer measures for small SwiftUI views, published a few
 /// times a second. Kept apart from `BaySceneModel` so reading them redraws
 /// only the views that show them.
 @MainActor
 @Observable
 final class BaySceneOverlay {
-    var labels: [BayPlacedLabel] = []
-    /// View-space band (points, from the top) where labels may sit: below
-    /// the header and above the bottom panel. Set by the view.
-    @ObservationIgnored var labelBand: ClosedRange<CGFloat>?
-    var probePoint: CGPoint?
     /// Seconds of drift shown per second on screen.
     var driftFactor: Double = 0
 }
@@ -83,9 +71,8 @@ final class BaySceneModel {
     private(set) var phase: Phase = .loading
     private(set) var mesh: TideMesh?
     private(set) var geometry: BaySceneGeometry?
-    private(set) var baseMap: BaySceneBaseMap?
 
-    /// See `GlobeModel.time`: `time` is published ~15 Hz for SwiftUI;
+    /// See `OceanTideModel.time`: `time` is published ~15 Hz for SwiftUI;
     /// the renderer reads `liveTime` every frame.
     private(set) var time = Date()
     @ObservationIgnored private(set) var liveTime = Date()
@@ -106,8 +93,7 @@ final class BaySceneModel {
     var calmFlow = false
 
     @ObservationIgnored let overlay = BaySceneOverlay()
-    /// A request for the camera to move; the renderer consumes it.
-    @ObservationIgnored var flyRequest: (point: SIMD2<Double>, distance: Double?)?
+    @ObservationIgnored private var loadStarted = false
 
     static let window: TimeInterval = 7 * 86_400
     static let rates: [(TimeInterval, String)] = [(600, "10 min/s"), (3_600, "1 h/s"), (10_800, "3 h/s")]
@@ -136,17 +122,18 @@ final class BaySceneModel {
     }
 
     func load() async {
-        guard mesh == nil else { return }
+        guard mesh == nil, !loadStarted else { return }
+        loadStarted = true
+        defer { loadStarted = false }
         phase = .loading
         do {
-            let (m, g, b) = try await Task.detached(priority: .userInitiated) {
+            let (m, g) = try await Task.detached(priority: .userInitiated) {
                 guard let url = Self.resource("sfbay", "tidemesh") else { throw CocoaError(.fileNoSuchFile) }
                 let mesh = try TideMesh(data: Data(contentsOf: url, options: .mappedIfSafe))
-                return (mesh, BaySceneGeometry(mesh: mesh), BaySceneBaseMap.load())
+                return (mesh, BaySceneGeometry(mesh: mesh))
             }.value
             mesh = m
             geometry = g
-            baseMap = b
             phase = .ready
         } catch {
             phase = .failed("The bay model couldn't be read.")

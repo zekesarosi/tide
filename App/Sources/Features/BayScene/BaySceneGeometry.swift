@@ -3,28 +3,37 @@ import Foundation
 import simd
 import TideKit
 
-/// Local metres around the bay: an equirectangular projection about a
-/// centre, good to a few metres over the model's 45 km.
+/// Local metres around the bay: Web Mercator about a centre, scaled to true
+/// metres at the centre's latitude (+x east, +y north). It's the map's own
+/// projection, so the scene lines up with MapLibre's tiles exactly; across the
+/// model's 45 km the scale drifts from true metres by under 0.2%.
 struct BayProjection: Sendable, Equatable {
+    static let earthRadius = 6_378_137.0
+
     let longitude0: Double
     let latitude0: Double
-    let metresPerDegreeLongitude: Double
-    let metresPerDegreeLatitude: Double
+    /// Metres per radian of Mercator x (or y) at the centre.
+    let metresPerRadian: Double
+    private let mercatorY0: Double
 
     init(longitude0: Double, latitude0: Double) {
         self.longitude0 = longitude0
         self.latitude0 = latitude0
-        let p = latitude0 * .pi / 180
-        metresPerDegreeLatitude = 111_132.954 - 559.822 * cos(2 * p) + 1.175 * cos(4 * p)
-        metresPerDegreeLongitude = 111_412.84 * cos(p) - 93.5 * cos(3 * p)
+        metresPerRadian = Self.earthRadius * cos(latitude0 * .pi / 180)
+        mercatorY0 = Self.mercatorY(latitude0)
+    }
+
+    static func mercatorY(_ latitude: Double) -> Double {
+        log(tan(.pi / 4 + latitude * .pi / 360))
     }
 
     func point(latitude: Double, longitude: Double) -> SIMD2<Double> {
-        SIMD2((longitude - longitude0) * metresPerDegreeLongitude, (latitude - latitude0) * metresPerDegreeLatitude)
+        SIMD2((longitude - longitude0) * .pi / 180 * metresPerRadian, (Self.mercatorY(latitude) - mercatorY0) * metresPerRadian)
     }
 
     func coordinate(_ p: SIMD2<Double>) -> (latitude: Double, longitude: Double) {
-        (latitude0 + p.y / metresPerDegreeLatitude, longitude0 + p.x / metresPerDegreeLongitude)
+        let y = p.y / metresPerRadian + mercatorY0
+        return ((2 * atan(exp(y)) - .pi / 2) * 180 / .pi, longitude0 + p.x / metresPerRadian * 180 / .pi)
     }
 }
 
@@ -118,28 +127,4 @@ struct BaySceneGeometry: Sendable {
         solidWalls = solid
         waterWalls = water
     }
-}
-
-/// Named places, drawn as labels over the scene.
-struct BayPlace: Sendable, Identifiable {
-    enum Kind: Sendable { case water, land }
-    let id: String
-    let latitude: Double
-    let longitude: Double
-    let kind: Kind
-    /// Shown from this far out (camera distance, m).
-    let maxDistance: Double
-
-    static let all: [BayPlace] = [
-        BayPlace(id: "Golden Gate", latitude: 37.8199, longitude: -122.4783, kind: .water, maxDistance: 200_000),
-        BayPlace(id: "Alcatraz", latitude: 37.8267, longitude: -122.4230, kind: .land, maxDistance: 60_000),
-        BayPlace(id: "Angel Island", latitude: 37.8609, longitude: -122.4326, kind: .land, maxDistance: 80_000),
-        BayPlace(id: "Sausalito", latitude: 37.8591, longitude: -122.4853, kind: .land, maxDistance: 80_000),
-        BayPlace(id: "Richardson Bay", latitude: 37.8750, longitude: -122.4900, kind: .water, maxDistance: 60_000),
-        BayPlace(id: "Raccoon Strait", latitude: 37.8690, longitude: -122.4470, kind: .water, maxDistance: 35_000),
-        BayPlace(id: "Bay Bridge", latitude: 37.7983, longitude: -122.3778, kind: .water, maxDistance: 120_000),
-        BayPlace(id: "Point Bonita", latitude: 37.8157, longitude: -122.5297, kind: .land, maxDistance: 80_000),
-        BayPlace(id: "San Francisco", latitude: 37.7880, longitude: -122.4300, kind: .land, maxDistance: 200_000),
-        BayPlace(id: "Pacific Ocean", latitude: 37.7800, longitude: -122.6400, kind: .water, maxDistance: 200_000),
-    ]
 }

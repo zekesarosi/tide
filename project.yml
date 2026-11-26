@@ -17,6 +17,9 @@ settings:
 packages:
   TideKit:
     path: TideKit
+  MapLibre:
+    url: https://github.com/maplibre/maplibre-gl-native-distribution
+    from: 7.0.0
 targets:
   TideForecast:
     type: application
@@ -29,6 +32,8 @@ targets:
     dependencies:
       - package: TideKit
         product: TideKit
+      - package: MapLibre
+        product: MapLibre
       - target: TideWidgets
     entitlements:
       path: App/TideForecast.entitlements
