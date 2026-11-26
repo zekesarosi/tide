@@ -91,7 +91,10 @@ final class BaySceneRenderer {
     /// Where the map's camera is, in scene metres. Set by the layer each frame.
     var camera = BayCamera()
     private var lastFrame: CFTimeInterval?
-    private var lastEval: (time: Date, surface: Bool, residual: Date?)?
+    /// What the node state and flow texture were last worked out for. The flow
+    /// texture holds the surface height already scaled (`surfaceZ`), so a
+    /// change of exaggeration (zooming) redraws it too.
+    private var lastEval: (time: Date, surface: Bool, residual: Date?, scale: SIMD4<Float>)?
     private var lastDrawn: (time: Date, camera: BayCamera, size: CGSize, key: String)?
     private var historyHead = 0
     private var resetParticles = true
@@ -350,8 +353,9 @@ final class BaySceneRenderer {
         let particles = activeParticles
 
         // 1. The tide and currents at every node, when the clock (or the inputs) moved.
-        let evalKey = (date, model.surfaceCurrents, residualKey)
-        let needsEval = lastEval.map { $0.time != evalKey.0 || $0.surface != evalKey.1 || $0.residual != evalKey.2 } ?? true
+        let evalKey = (date, model.surfaceCurrents, residualKey, U.scale)
+        let needsEval = lastEval.map { $0.time != evalKey.0 || $0.surface != evalKey.1 || $0.residual != evalKey.2
+            || $0.scale != evalKey.3 } ?? true
         if needsEval {
             lastEval = evalKey
             encodeEval(cmd: cmd, date: date, uniforms: &U)

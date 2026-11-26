@@ -121,6 +121,17 @@ kernel void bay_eval(device const half4 *mean   [[buffer(0)]],   // 2 per node: 
     state[n] = float4(h, u, v, length(float2(u, v)));
 }
 
+// MARK: - Water surface height
+
+/// The water surface's height (scene metres) at a node, given its position
+/// (x, y, depth, 0) and state (level, u, v, speed). Levels are exaggerated
+/// more than depths (3× in Auto relief), so at low water over the flats the
+/// surface would sink below the seafloor and the two would flicker through
+/// each other, contours and all. It's kept just above the floor instead.
+static float surfaceZ(float4 p, float4 s, constant BayUniforms &U) {
+    return max(s.x * U.scale.y, -p.z * U.scale.x + 0.15 * U.scale.w);
+}
+
 // MARK: - Flow and land textures (top-down, over the bounds)
 
 struct FlatOut {
@@ -138,7 +149,7 @@ vertex FlatOut flow_vertex(uint vid [[vertex_id]],
     FlatOut o;
     float2 uv = (p.xy - U.bounds.xy) / U.bounds.zw;
     o.position = float4(uv * 2 - 1, 0, 1);
-    o.value = float4(s.y, s.z, s.x, 1);
+    o.value = float4(s.y, s.z, surfaceZ(p, s, U), 1);   // z: surface height, already scaled
     return o;
 }
 
@@ -224,7 +235,7 @@ vertex WaterOut water_vertex(uint vid [[vertex_id]],
     float4 p = nodes[vid];
     float4 s = state[vid];
     WaterOut o;
-    o.world = float3(p.xy, s.x * U.scale.y);
+    o.world = float3(p.xy, surfaceZ(p, s, U));
     o.position = U.viewProj * float4(o.world, 1);
     o.eta = s.x;
     o.speed = s.w;
@@ -363,7 +374,7 @@ vertex WallOut wall_vertex(uint vid [[vertex_id]],
     float z;
     if (level < 0.5) z = -p.z * U.scale.x;
     else if (level < 1.5) z = U.scale.z;
-    else if (level < 2.5) z = s.x * U.scale.y;
+    else if (level < 2.5) z = surfaceZ(p, s, U);
     else z = -p.z * U.scale.x - 40.0 * U.scale.x;
     WallOut o;
     o.world = float3(w.a.xy, z);
@@ -469,12 +480,12 @@ kernel void bay_particles(device Particle *particles [[buffer(0)]],
         // ground fills promptly instead of slowly "loading".
         p.age = U.flow.w > 0.5 ? hash(seed ^ 0xA5A5u) * 4.0 : (U.motion.x > 0 ? 0.45 : 0.0);
         p.life = 2.5 + hash(seed ^ 0x5A5Au) * 3.5;
-        float4 mark = float4(p.pos, f.z * U.scale.y, ok ? -1.0 : -2.0);
+        float4 mark = float4(p.pos, f.z, ok ? -1.0 : -2.0);
         for (uint k = 0; k < H; k++) history[base + k] = mark;
         if (!ok) p.age = p.life; // try again next frame
     } else {
         p.age += U.flow.z;
-        history[base + head] = float4(p.pos, f.z * U.scale.y, length(f.xy));
+        history[base + head] = float4(p.pos, f.z, length(f.xy));
     }
     particles[i] = p;
 }
