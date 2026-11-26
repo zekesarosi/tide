@@ -125,7 +125,8 @@ final class OceanTideLayer: MLNCustomStyleLayer {
 
     override func preDraw(in mapView: MLNMapView, with context: MLNStyleLayerDrawingContext) {
         let now = CACurrentMediaTime()
-        let dt = min(max(lastFrame.map { now - $0 } ?? 1.0 / 60, 1.0 / 240), 1.0 / 15)
+        let raw: Double = lastFrame.map { now - $0 } ?? 1.0 / 60   // split up so Xcode 16 can type-check it
+        let dt: Double = min(max(raw, 1.0 / 240), 1.0 / 15)
         lastFrame = now
         model.advance(dt)
         opacity = Self.opacity(zoom: context.zoomLevel)
