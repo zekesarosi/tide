@@ -10,10 +10,10 @@ struct BayPanel: View {
     let clock: BayClock
     @Binding var selected: String
     let unit: LengthUnit
+    let on3D: () -> Void
     let onDetails: () -> Void
 
     @Environment(StationStore.self) private var store
-    @Environment(AppEnvironment.self) private var env
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -23,9 +23,7 @@ struct BayPanel: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Theme.ink)
                 Spacer()
-                Button {
-                    env.router.showingBayScene = true
-                } label: {
+                Button(action: on3D) {
                     HStack(spacing: 3) {
                         Image(systemName: "cube").font(.caption.weight(.bold))
                         Text("3D")

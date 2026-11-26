@@ -1,147 +1,313 @@
-import MapKit
+import MapLibre
 import SwiftUI
 import TideKit
 
-/// Every station on a quiet basemap. Zoomed in on San Francisco Bay, the bay
-/// stations come alive: each marker fills and drains with the tide, a panel
-/// plays the tidal day, and the bay's timing is a tap away.
+/// Every station on one map (MapLibre, OpenFreeMap tiles). Zoomed in on San
+/// Francisco Bay, the bay's stations become discs that fill and drain with the
+/// tide, and a panel plays the tidal day. Zoomed in further, over the Golden
+/// Gate and the Central Bay, the bay's water itself grows out of the map in 3D
+/// (`BayWaterLayer`): the seafloor, the tide's level and the currents drifting,
+/// under the map's own camera and gestures. With the ocean tide on, the map's
+/// water worldwide shows the tide on the clock (`OceanTideLayer`), and a panel
+/// plays it.
 struct StationMapView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(AppSettings.self) private var settings
     @Environment(StationStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
-    @State private var position: MapCameraPosition = .userLocation(fallback: .region(
-        MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: 37.5, longitude: -96), span: MKCoordinateSpan(latitudeDelta: 40, longitudeDelta: 50))))
+    @State private var map = TideMapController()
     @State private var selectedID: String?
-    @State private var region: MKCoordinateRegion?
+    @State private var onScreen = false
+    @State private var placedOnUser = false
 
-    // Bay mode
+    // The bay
     @State private var baySelected = SFBay.defaultComparisonCode
     @State private var clock = BayClock(time: Date())
     @State private var showingBayDetails = false
+    // The bay's water
+    @State private var scene = BaySceneModel()
+    @State private var live = BayLiveStore()
+    @State private var sceneStation = false
+    // The ocean tide, worldwide
+    @State private var ocean = OceanTideModel()
+    @AppStorage("showsOceanTide") private var oceanTideOn = false
 
     private var bay: BayModel { env.bay }
+    private var viewport: MapViewport { map.viewport }
 
     /// The whole bay, Point Reyes to Carquinez and the South Bay.
-    static let bayRegion = MKCoordinateRegion(
-        center: CLLocationCoordinate2D(latitude: 37.66, longitude: -122.50),
-        span: MKCoordinateSpan(latitudeDelta: 1.05, longitudeDelta: 1.15))
+    static let bayRegion = MLNCoordinateBounds(sw: CLLocationCoordinate2D(latitude: 37.135, longitude: -123.075),
+                                               ne: CLLocationCoordinate2D(latitude: 38.185, longitude: -121.925))
 
-    /// Bay mode is on when the map is looking at the bay, closely enough for
-    /// its stations to read as separate markers.
+    /// What "SF Bay" frames: the water itself, Golden Gate to Carquinez and the South Bay.
+    static let bayFrame = MLNCoordinateBounds(sw: CLLocationCoordinate2D(latitude: 37.44, longitude: -122.53),
+                                              ne: CLLocationCoordinate2D(latitude: 38.09, longitude: -121.93))
+
+    /// The bay panel shows when the map is on the bay, closely enough for its
+    /// stations to read as separate discs.
     private var inBay: Bool {
-        guard let r = region else { return false }
-        let b = Self.bayRegion
-        let overlaps = abs(r.center.latitude - b.center.latitude) < (r.span.latitudeDelta + b.span.latitudeDelta) / 2
-            && abs(r.center.longitude - b.center.longitude) < (r.span.longitudeDelta + b.span.longitudeDelta) / 2
-        return overlaps && r.span.latitudeDelta < 1.6
+        let b = Self.bayRegion, c = viewport.center
+        return (b.sw.latitude ... b.ne.latitude).contains(c.latitude) && (b.sw.longitude ... b.ne.longitude).contains(c.longitude)
+            && viewport.zoom >= TideMapController.discZoom
     }
 
-    /// Names on every marker once zoomed in past the whole-bay view.
-    private var zoomedIn: Bool { (region?.span.latitudeDelta ?? 1) < 0.35 }
+    /// The water's panel takes over once the 3D water has faded in.
+    private var waterOn: Bool {
+        BayWaterLayer.opacity(zoom: viewport.zoom) > 0.5
+            && viewport.intersects(latitudes: BayCoverage.latitudes, longitudes: BayCoverage.longitudes)
+    }
 
-    private var bayDay: BayDay? { inBay ? bay.day : nil }
+    /// The ocean tide's panel shows while the tide is on screen and the bay's own panels aren't.
+    private var oceanPanelOn: Bool {
+        oceanTideOn && !inBay && !waterOn && OceanTideLayer.opacity(zoom: viewport.zoom) > 0.5
+    }
 
     var body: some View {
-        let day = bayDay
-        let bayCodes = day == nil ? Set<String>() : Set(day!.rows.map(\.station.code))
-        Map(position: $position, selection: $selectedID) {
-            ForEach(store.stations.filter { !($0.source == .noaaCoops && bayCodes.contains($0.code)) }) { s in
-                Marker(s.name, systemImage: s.isTidal ? "water.waves" : "drop.fill",
-                       coordinate: CLLocationCoordinate2D(latitude: s.latitude, longitude: s.longitude))
-                    .tint(tint(for: s))
-                    .tag(s.id)
-            }
-            if let day {
-                ForEach(day.rows) { row in
-                    Annotation(row.station.shortName,
-                               coordinate: CLLocationCoordinate2D(latitude: row.station.latitude, longitude: row.station.longitude),
-                               anchor: .center) {
-                        BayPin(row: row, start: day.start, clock: clock, unit: settings.unit,
-                               label: label(for: row.station.code),
-                               isSelected: baySelected == row.station.code)
-                            .onTapGesture {
-                                selectedID = nil
-                                withAnimation(.snappy) { baySelected = row.station.code }
-                            }
+        TideMap(controller: map)
+            .ignoresSafeArea()
+            .navigationTitle("Map")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(removing: .title) // the tab bar names it; the map reads cleaner without
+            .toolbar { toolbar }
+            .safeAreaInset(edge: .bottom) {
+                VStack(spacing: 8) {
+                    if let id = selectedID, let s = store.station(id: id) {
+                        stationCard(s)
                     }
-                    .annotationTitles(.hidden)
+                    if waterOn {
+                        BayWaterPanel(model: scene, analysis: bay.analysis, liveStatus: live.statusText,
+                                      selected: $baySelected, showsStation: $sceneStation)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else if inBay {
+                        bayPanel
+                    } else if oceanPanelOn {
+                        OceanTidePanel(model: ocean, unit: settings.unit) { s in
+                            env.router.openStationID = s.id
+                        } goTo: { lat, lon in
+                            map.fly(to: CLLocationCoordinate2D(latitude: lat, longitude: lon), zoom: min(viewport.zoom, 3),
+                                    duration: reduceMotion ? 0 : 1.2)
+                        } close: {
+                            oceanTideOn = false
+                        }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .padding(.horizontal)
+                .padding(.bottom, 8)
+                .animation(reduceMotion ? nil : .snappy, value: inBay)
+                .animation(reduceMotion ? nil : .snappy, value: waterOn)
+                .animation(reduceMotion ? nil : .snappy, value: oceanPanelOn)
+            }
+            .sheet(isPresented: $showingBayDetails) {
+                if let a = bay.analysis, let day = bay.day {
+                    BayDetailsSheet(analysis: a, day: day, clock: clock, selected: $baySelected, unit: settings.unit)
+                        .presentationDetents([.medium, .large])
+                        .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+                        .presentationDragIndicator(.visible)
                 }
             }
-            UserAnnotation()
+            .onAppear {
+                onScreen = true
+                wireMap()
+                map.resume()
+                consumeBayFocus()
+                consumeSceneRequest()
+                consumeOceanTideRequest()
+            }
+            .onDisappear {
+                onScreen = false
+                clock.playing = false
+                scene.playing = false
+                ocean.playing = false
+                map.stop()
+            }
+            .onChange(of: colorScheme, initial: true) { map.setDark(colorScheme == .dark) }
+            .onChange(of: store.stations.count, initial: true) { map.setStations(store.stations) }
+            .onChange(of: map.styleLoaded) {
+                map.setStations(store.stations)
+                consumeBayFocus()
+                consumeSceneRequest()
+                consumeOceanTideRequest()
+                placeOnUserOnce()
+            }
+            .onChange(of: env.router.oceanTideRequest) { consumeOceanTideRequest() }
+            .onChange(of: oceanTideOn, initial: true) { map.setOceanTide(visible: oceanTideOn) }
+            .onChange(of: oceanPanelOn, initial: true) {
+                // The tide plays while its panel is up.
+                ocean.playing = oceanPanelOn && !reduceMotion
+                if !oceanPanelOn { ocean.probe = nil }
+            }
+            .onChange(of: selectedID) { map.select(station: selectedID) }
+            .onChange(of: env.router.bayFocus) { consumeBayFocus() }
+            .onChange(of: env.router.baySceneRequest) { consumeSceneRequest() }
+            .onChange(of: waterOn) { waterChanged() }
+            .onChange(of: live.residual?.cycle, initial: true) { scene.residual = live.residual }
+            .onChange(of: reduceMotion, initial: true) { scene.calmFlow = reduceMotion }
+            // The bay's data, while the bay is on screen.
+            .task(id: inBay || waterOn) {
+                guard inBay || waterOn else { clock.playing = false; return }
+                await bay.loadIfNeeded(service: env.service)
+                if let d = bay.day, !clock.playing { clock.time = d.clamp(Date()) }
+            }
+            // The 3D model, read while the bay is on screen so the water is ready by the time it's zoomed to.
+            .task(id: inBay || waterOn) {
+                if inBay || waterOn { await scene.load() }
+            }
+            .task(id: scene.phase == .ready && map.styleLoaded) {
+                guard scene.phase == .ready, map.styleLoaded else { return }
+                // The benchmark keeps frames coming even through its idle phase, to time them.
+                map.attachWater(model: scene) { [scene] in scene.playing || scene.showsFlow || BaySceneBenchmark.isEnabled }
+                if let mesh = scene.mesh, !BaySceneBenchmark.isEnabled { await live.refresh(mesh: mesh) }
+            }
+            // The tide atlas, read once the ocean tide is turned on.
+            .task(id: oceanTideOn) {
+                if oceanTideOn { await ocean.load() }
+            }
+            .task(id: ocean.phase == .ready && map.styleLoaded) {
+                guard ocean.phase == .ready, map.styleLoaded else { return }
+                map.attachOceanTide(model: ocean)
+            }
+            .task(id: clock.playing) {
+                if let d = bay.day { await clock.run(day: d) }
+            }
+            // The discs follow whichever clock is on screen.
+            .task(id: inBay || waterOn) {
+                while !Task.isCancelled, inBay || waterOn {
+                    updateDiscs()
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+            }
+            .navigationDestination(for: Station.self) { StationDetailView(station: $0).id($0.id) }
+    }
+
+    // MARK: Toolbar
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button {
+                oceanTideOn.toggle()
+                // Turned on from close in: out to where the ocean's tide reads.
+                if oceanTideOn, viewport.zoom > OceanTideLayer.fadeZooms.lowerBound - 1.5 {
+                    map.fly(to: viewport.center, zoom: 3, duration: reduceMotion ? 0 : 1.2)
+                }
+            } label: {
+                Label("Ocean tide", systemImage: oceanTideOn ? "moon.circle.fill" : "moon.circle")
+                    .labelStyle(.titleAndIcon)
+                    .font(.subheadline.weight(.semibold))
+            }
+            .accessibilityLabel(oceanTideOn ? "Hide the ocean tide" : "Show the ocean tide worldwide")
         }
-        // A quiet basemap so the stations read first; quieter still over the bay.
-        .mapStyle(.standard(elevation: .flat, emphasis: inBay ? .muted : .automatic,
-                            pointsOfInterest: .excludingAll, showsTraffic: false))
-        .mapControls {
-            MapUserLocationButton()
-            MapCompass()
-            MapScaleView()
-        }
-        .onMapCameraChange(frequency: .onEnd) { context in
-            region = context.region
-        }
-        .navigationTitle("Map")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            if waterOn {
+                BayWaterMenu(model: scene)
+            } else if !inBay {
                 Button {
-                    env.router.showingGlobe = true
+                    flyToBay()
                 } label: {
-                    Label("Globe", systemImage: "globe.americas")
+                    Label("SF Bay", systemImage: "water.waves")
                         .labelStyle(.titleAndIcon)
                         .font(.subheadline.weight(.semibold))
                 }
-                .accessibilityLabel("Show the Tide Globe")
+                .accessibilityLabel("Show San Francisco Bay tides")
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                if !inBay {
-                    Button {
-                        flyToBay()
-                    } label: {
-                        Label("SF Bay", systemImage: "water.waves")
-                            .labelStyle(.titleAndIcon)
-                            .font(.subheadline.weight(.semibold))
-                    }
-                    .accessibilityLabel("Show San Francisco Bay tides")
+            Button {
+                env.location.request()
+                map.followUser()
+            } label: {
+                Label("My location", systemImage: "location")
+            }
+        }
+    }
+
+    // MARK: Map events
+
+    private func wireMap() {
+        map.onStation = { id in
+            withAnimation(.snappy) { selectedID = id }
+        }
+        map.onBayStation = { code in
+            selectedID = nil
+            withAnimation(.snappy) {
+                baySelected = code
+                if waterOn {
+                    scene.probe = nil
+                    sceneStation = true
                 }
             }
         }
-        .safeAreaInset(edge: .bottom) {
-            VStack(spacing: 8) {
-                if let id = selectedID, let s = store.station(id: id) {
-                    stationCard(s)
-                }
-                if inBay { bayPanel }
-            }
-            .padding(.horizontal)
-            .padding(.bottom, 8)
-            .animation(reduceMotion ? nil : .snappy, value: inBay)
-        }
-        .sheet(isPresented: $showingBayDetails) {
-            if let a = bay.analysis, let day = bay.day {
-                BayDetailsSheet(analysis: a, day: day, clock: clock, selected: $baySelected, unit: settings.unit)
-                    .presentationDetents([.medium, .large])
-                    .presentationBackgroundInteraction(.enabled(upThrough: .medium))
-                    .presentationDragIndicator(.visible)
+        map.onWater = { c in
+            guard let g = scene.geometry else { return }
+            withAnimation(reduceMotion ? nil : .snappy) {
+                sceneStation = false
+                scene.makeProbe(at: g.projection.point(latitude: c.latitude, longitude: c.longitude))
             }
         }
-        .task(id: inBay) {
-            if inBay {
-                await bay.loadIfNeeded(service: env.service)
-                if let d = bay.day, !clock.playing { clock.time = d.clamp(Date()) }
-            } else {
-                clock.playing = false
+        map.onOceanTide = { lat, lon in
+            withAnimation(reduceMotion ? nil : .snappy) {
+                selectedID = nil
+                ocean.makeProbe(latitude: lat, longitude: lon, stations: store.stations)
             }
         }
-        .task(id: clock.playing) {
-            if let d = bay.day { await clock.run(day: d) }
+        map.onEmptyTap = {
+            withAnimation(.snappy) {
+                selectedID = nil
+                ocean.probe = nil
+                scene.probe = nil
+                sceneStation = false
+            }
         }
-        .onAppear { consumeBayFocus() }
-        .onChange(of: env.router.bayFocus) { consumeBayFocus() }
-        .onDisappear { clock.playing = false }
-        .navigationDestination(for: Station.self) { StationDetailView(station: $0).id($0.id) }
+    }
+
+    /// The map's first camera: the reader's location, when they've allowed it.
+    private func placeOnUserOnce() {
+        guard !placedOnUser, map.styleLoaded else { return }
+        placedOnUser = true
+        #if DEBUG
+        // `-MapCamera "lat,lon,zoom[,pitch,heading]"`: start the map there (screenshots, edge checks).
+        if let v = UserDefaults.standard.string(forKey: "MapCamera")?.split(separator: ",").compactMap({ Double($0) }), v.count >= 3 {
+            map.fly(to: CLLocationCoordinate2D(latitude: v[0], longitude: v[1]), zoom: v[2],
+                    pitch: v.count > 3 ? v[3] : 0, heading: v.count > 4 ? v[4] : 0, duration: 0)
+            return
+        }
+        #endif
+        let a = env.location.authorization
+        if a == .authorizedWhenInUse || a == .authorizedAlways, env.router.bayFocus == nil, env.router.baySceneRequest == nil {
+            map.followUser()
+        }
+    }
+
+    /// Hands the moment between the bay panel's clock and the water's as the
+    /// water fades in and out.
+    private func waterChanged() {
+        if waterOn {
+            selectedID = nil
+            showingBayDetails = false
+            sceneStation = false
+            scene.jumpToNow()
+            if abs(clock.time.timeIntervalSinceNow) > 10 * 60 { scene.setTime(clock.time) }
+            clock.playing = false
+            scene.playing = !reduceMotion && !BaySceneBenchmark.isEnabled
+        } else {
+            if let d = bay.day { clock.time = d.clamp(scene.time) }
+            scene.playing = false
+            scene.probe = nil
+            sceneStation = false
+        }
+    }
+
+    private func updateDiscs() {
+        guard let a = bay.analysis else { return }
+        let t = waterOn ? scene.time : clock.time
+        let discs = a.stations.map { s in
+            let r = BayGaugeReading(s, at: t)
+            return BayDiscState(code: s.station.code, name: s.station.shortName, latitude: s.station.latitude,
+                                longitude: s.station.longitude, fraction: r.fraction, rising: r.rising, atHigh: r.atHigh)
+        }
+        let showsSelection = waterOn ? sceneStation : true
+        map.setBay(discs, selected: showsSelection ? baySelected : nil)
     }
 
     // MARK: Bay
@@ -149,7 +315,8 @@ struct StationMapView: View {
     @ViewBuilder
     private var bayPanel: some View {
         if let a = bay.analysis, let d = bay.day {
-            BayPanel(analysis: a, day: d, clock: clock, selected: $baySelected, unit: settings.unit) {
+            BayPanel(analysis: a, day: d, clock: clock, selected: $baySelected, unit: settings.unit,
+                     on3D: flyIntoWater) {
                 showingBayDetails = true
             }
             .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -176,29 +343,49 @@ struct StationMapView: View {
         }
     }
 
-    private func label(for code: String) -> Alignment? {
-        if let a = BayMarkers.labels[code] { return a }
-        return zoomedIn || baySelected == code ? .bottom : nil
+    private func flyToBay() {
+        selectedID = nil
+        // Room at the bottom for the bay panel.
+        map.show(region: Self.bayFrame, padding: UIEdgeInsets(top: 90, left: 20, bottom: 300, right: 20),
+                 duration: reduceMotion ? 0 : 0.9)
     }
 
-    private func flyToBay() {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.8)) {
-            position = .region(Self.bayRegion)
-        }
-        // `onMapCameraChange` reports the move when it ends; set it now so the
-        // panel and markers don't wait for the animation.
-        region = Self.bayRegion
+    /// Down onto the Golden Gate and the Central Bay, tilted: the water grows in on the way.
+    private func flyIntoWater() {
+        selectedID = nil
+        map.fly(to: CLLocationCoordinate2D(latitude: 37.835, longitude: -122.452), zoom: 11.6, pitch: 55, heading: 340,
+                duration: reduceMotion ? 0 : 2.2)
     }
 
     /// A station screen or `tideforecast://bay` asked for the bay.
     private func consumeBayFocus() {
-        guard let focus = env.router.bayFocus else { return }
+        // Until the map has its size and style, a camera fit comes out wrong: wait for the style.
+        guard let focus = env.router.bayFocus, map.styleLoaded else { return }
         env.router.bayFocus = nil
+        placedOnUser = true // the request wins over starting on the reader's location
         selectedID = nil
         if let code = focus.code, SFBay.station(code: code) != nil {
             baySelected = code
         }
         flyToBay()
+    }
+
+    /// `tideforecast://bay3d` (or the benchmark) asked for the water.
+    private func consumeSceneRequest() {
+        guard env.router.baySceneRequest != nil, map.styleLoaded else { return }
+        env.router.baySceneRequest = nil
+        placedOnUser = true
+        flyIntoWater()
+    }
+
+    /// `tideforecast://globe` asked for the ocean tide: on, and out to the whole ocean.
+    private func consumeOceanTideRequest() {
+        guard env.router.oceanTideRequest != nil, map.styleLoaded else { return }
+        env.router.oceanTideRequest = nil
+        placedOnUser = true
+        selectedID = nil
+        oceanTideOn = true
+        map.fly(to: viewport.center, zoom: 2.2, duration: reduceMotion ? 0 : 1.2)
     }
 
     // MARK: Pieces
@@ -217,13 +404,5 @@ struct StationMapView: View {
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
         .buttonStyle(.plain)
-    }
-
-    private func tint(for s: Station) -> Color {
-        switch s.source {
-        case .noaaCoops: return s.isTidal ? Theme.harbor : Theme.tideTable
-        case .dfoIWLS, .ukAdmiralty: return Theme.ink.opacity(0.7)
-        default: return Theme.tideTable
-        }
     }
 }

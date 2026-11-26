@@ -1,143 +1,42 @@
-import MetalKit
 import SwiftUI
 import TideKit
 
-/// San Francisco Bay in 3D: the seafloor, the water at its level, and the
-/// currents drifting through the Golden Gate, from a harmonic model of NOAA's
-/// SFBOFS (plus its live forecast, when loaded). Zoom from the whole bay to a
-/// few hundred metres, and scrub a week either side of now.
-struct BaySceneView: View {
+/// The bay's water on the map: the panel that replaces the bay panel once the
+/// 3D water is on screen (`BayWaterLayer`). Colour mode and legend, the clock
+/// and its transport, and a card for whatever was tapped: a point on the
+/// water (the probe) or one of the bay's tide stations.
+struct BayWaterPanel: View {
+    @Bindable var model: BaySceneModel
+    let analysis: BayAnalysis?
+    /// Live forecast status line, when it's loading or failed.
+    let liveStatus: String?
+    @Binding var selected: String
+    @Binding var showsStation: Bool
+
     @Environment(AppSettings.self) private var settings
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var model = BaySceneModel()
-    @State private var live = BayLiveStore()
-    @State private var showingInfo = false
-    @State private var headerBottom: CGFloat = 0
-    @State private var controlsTop: CGFloat = .infinity
-
-    static let background = Color(red: 0.016, green: 0.031, blue: 0.043)
-
     var body: some View {
-        ZStack {
-            Self.background.ignoresSafeArea()
-            switch model.phase {
-            case .ready:
-                if let mesh = model.mesh, let geometry = model.geometry {
-                    BaySceneMetalView(model: model, mesh: mesh, geometry: geometry) { p in
-                        withAnimation(reduceMotion ? nil : .snappy) { model.makeProbe(at: p) }
-                    }
-                    .ignoresSafeArea()
-                    .accessibilityLabel("3D map of San Francisco Bay tides and currents")
-                    .accessibilityHint("Drag to move, pinch to zoom, twist to turn, two-finger drag to tilt. Tap the water to read the tide and current there.")
-                    BaySceneLabels(overlay: model.overlay)
-                        .ignoresSafeArea()
-                        .allowsHitTesting(false)
-                }
-            case .loading:
-                ProgressView().tint(.white)
-            case .failed(let message):
-                Text(message).foregroundStyle(.secondary)
-            }
-            VStack(spacing: 0) {
-                header
-                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { headerBottom = $0; updateLabelBand() }
-                Spacer(minLength: 0)
-                controls
-                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { controlsTop = $0; updateLabelBand() }
-            }
-        }
-        .environment(\.colorScheme, .dark)
-        .preferredColorScheme(.dark)
-        .sheet(isPresented: $showingInfo) { BaySceneInfoSheet().presentationDetents([.medium, .large]) }
-        .task {
-            model.calmFlow = reduceMotion
-            await model.load()
-            // Testing aids: -BaySceneHours <h> starts h hours from now, paused; -BaySceneMode level|speed|depth.
-            let d = UserDefaults.standard
-            if let m = d.string(forKey: "BaySceneMode").flatMap(BaySceneModel.ColourMode.init(rawValue:)) { model.colourMode = m }
-            if d.object(forKey: "BaySceneHours") != nil {
-                model.setTime(model.anchor + d.double(forKey: "BaySceneHours") * 3_600)
-            } else if !reduceMotion && !BaySceneBenchmark.isEnabled {
-                model.playing = true
-            }
-            if let mesh = model.mesh, !BaySceneBenchmark.isEnabled { await live.refresh(mesh: mesh) }
-        }
-        .onChange(of: live.residual?.cycle, initial: true) {
-            model.residual = live.residual
-        }
-        .onChange(of: reduceMotion) { model.calmFlow = reduceMotion }
-    }
-
-    /// Labels keep clear of the header and the bottom panel.
-    private func updateLabelBand() {
-        let lo = headerBottom + 10, hi = controlsTop - 10
-        model.overlay.labelBand = lo < hi ? lo...hi : nil
-    }
-
-    // MARK: Header
-
-    private var header: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Button { dismiss() } label: {
-                Image(systemName: "xmark")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 44, height: 44)
-                    .background(.ultraThinMaterial, in: Circle())
-            }
-            .accessibilityLabel("Close")
-            BaySceneClock(model: model, liveStatus: live.statusText)
-            Spacer(minLength: 0)
-            Menu {
-                Picker("Colour", selection: $model.colourMode) {
-                    ForEach(BaySceneModel.ColourMode.allCases) { Text($0.title).tag($0) }
-                }
-                Picker("Currents", selection: $model.surfaceCurrents) {
-                    Text("Surface currents").tag(true)
-                    Text("Depth-averaged currents").tag(false)
-                }
-                Toggle("Moving water", systemImage: "wind", isOn: $model.showsFlow)
-                Picker("Relief", selection: $model.relief) {
-                    ForEach(BaySceneModel.Relief.allCases) { Text($0.title).tag($0) }
-                }
-                Button("Whole bay", systemImage: "arrow.up.left.and.arrow.down.right") {
-                    if let g = model.geometry {
-                        model.flyRequest = (g.projection.point(latitude: 37.835, longitude: -122.452), 30_000)
-                    }
-                }
-                Button("About this model", systemImage: "info.circle") { showingInfo = true }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 44, height: 44)
-                    .background(.ultraThinMaterial, in: Circle())
-            }
-            .accessibilityLabel("Scene options")
-        }
-        .padding(.horizontal, Theme.margin)
-        .padding(.top, 8)
-    }
-
-    // MARK: Controls
-
-    private var controls: some View {
         VStack(spacing: 10) {
             if let p = model.probe {
                 BayProbeCard(model: model, probe: p, unit: settings.unit) {
                     withAnimation(reduceMotion ? nil : .snappy) { model.probe = nil }
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if showsStation, let a = analysis?.station(code: selected), let analysis {
+                BaySceneStationCard(model: model, station: a, analysis: analysis, unit: settings.unit) {
+                    withAnimation(reduceMotion ? nil : .snappy) { showsStation = false }
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            VStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 12) {
+                BaySceneClock(model: model, liveStatus: liveStatus)
                 legend
                 transport
             }
             .padding(14)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
-        .padding(.horizontal, 12)
-        .padding(.bottom, 4)
     }
 
     private var legend: some View {
@@ -189,13 +88,13 @@ struct BaySceneView: View {
 
     static let knots = 1.943_844
     static let levelColours = [Color(red: 0.42, green: 0.70, blue: 0.95), Color(red: 0.16, green: 0.42, blue: 0.72),
-                               Color(red: 0.05, green: 0.16, blue: 0.24),
+                               Color(red: 0.10, green: 0.25, blue: 0.34),
                                Color(red: 0.92, green: 0.56, blue: 0.30), Color(red: 1, green: 0.86, blue: 0.66)]
     /// Matches `bathyColour` at 0, 8, 20, 50 and 110 m, spaced by depth up to ~100 m.
     static let depthColours = [Color(red: 0.58, green: 0.55, blue: 0.42), Color(red: 0.30, green: 0.50, blue: 0.47),
                                Color(red: 0.13, green: 0.36, blue: 0.50), Color(red: 0.06, green: 0.17, blue: 0.36),
                                Color(red: 0.05, green: 0.06, blue: 0.20)]
-    static let speedColours = [Color(red: 0.04, green: 0.12, blue: 0.17), Color(red: 0.12, green: 0.42, blue: 0.62),
+    static let speedColours = [Color(red: 0.09, green: 0.24, blue: 0.34), Color(red: 0.14, green: 0.45, blue: 0.66),
                                Color(red: 0.44, green: 0.75, blue: 0.86), Color(red: 1, green: 0.86, blue: 0.55)]
 
     private var transport: some View {
@@ -219,23 +118,49 @@ struct BaySceneView: View {
                 Text(model.rateLabel)
                     .font(.caption.weight(.semibold)).monospacedDigit()
                     .padding(.horizontal, 10).frame(height: 32)
-                    .background(Color.white.opacity(0.08), in: Capsule())
+                    .background(Color.primary.opacity(0.08), in: Capsule())
             }
             .accessibilityLabel("Playback speed, \(model.rateLabel)")
             Button("Now") { model.jumpToNow() }
                 .font(.caption.weight(.semibold))
                 .padding(.horizontal, 10).frame(height: 32)
-                .background(Color.white.opacity(0.08), in: Capsule())
+                .background(Color.primary.opacity(0.08), in: Capsule())
                 .buttonStyle(.plain)
                 .accessibilityLabel("Jump to now")
         }
     }
 }
 
+/// The water's options, for the map's toolbar while the water is on screen.
+struct BayWaterMenu: View {
+    @Bindable var model: BaySceneModel
+    @State private var showingInfo = false
+
+    var body: some View {
+        Menu {
+            Picker("Colour", selection: $model.colourMode) {
+                ForEach(BaySceneModel.ColourMode.allCases) { Text($0.title).tag($0) }
+            }
+            Picker("Currents", selection: $model.surfaceCurrents) {
+                Text("Surface currents").tag(true)
+                Text("Depth-averaged currents").tag(false)
+            }
+            Toggle("Moving water", systemImage: "wind", isOn: $model.showsFlow)
+            Picker("Relief", selection: $model.relief) {
+                ForEach(BaySceneModel.Relief.allCases) { Text($0.title).tag($0) }
+            }
+            Button("About this model", systemImage: "info.circle") { showingInfo = true }
+        } label: {
+            Label("Water options", systemImage: "slider.horizontal.3")
+        }
+        .sheet(isPresented: $showingInfo) { BaySceneInfoSheet().presentationDetents([.medium, .large]) }
+    }
+}
+
 // MARK: - Views that follow the clock or the camera
 //
 // The renderer moves the clock every frame and publishes `model.time` about
-// 15 times a second, and the overlay ~10 times a second. Only these small
+// 15 times a second, and the overlay ~30 times a second. Only these small
 // views read them, so the rest of the screen (and its menus) stays put.
 
 extension BaySceneModel {
@@ -248,7 +173,7 @@ extension BaySceneModel {
     }
 }
 
-private struct BaySceneClock: View {
+struct BaySceneClock: View {
     let model: BaySceneModel
     let liveStatus: String?
 
@@ -318,7 +243,7 @@ private struct BayFlowLegend: View {
                            startPoint: .leading, endPoint: .trailing)
                 .frame(width: 34, height: 3)
                 .clipShape(Capsule())
-            Text("Drift trails: 0 → \(String(format: "%.0f", Double(BaySceneRenderer.speedScale) * BaySceneView.knots)) kn · 1 s shows \(driftText) of flow")
+            Text("Drift trails: 0 → \(String(format: "%.0f", Double(BaySceneRenderer.speedScale) * BayWaterPanel.knots)) kn · 1 s shows \(driftText) of flow")
                 .lineLimit(1).minimumScaleFactor(0.75)
             Spacer(minLength: 0)
         }
@@ -333,25 +258,6 @@ private struct BayFlowLegend: View {
         if s < 90 { return "\(Int(s.rounded())) s" }
         if s < 5_400 { return "\(Int((s / 60).rounded())) min" }
         return String(format: "%.1f h", s / 3_600)
-    }
-}
-
-private struct BaySceneLabels: View {
-    let overlay: BaySceneOverlay
-
-    var body: some View {
-        ZStack {
-            ForEach(overlay.labels) { l in
-                Text(l.id)
-                    .font(l.isWater ? .caption.italic() : .caption.weight(.semibold))
-                    .foregroundStyle(l.isWater ? Color(red: 0.72, green: 0.86, blue: 0.96) : Color.white.opacity(0.88))
-                    .shadow(color: .black.opacity(0.8), radius: 2)
-                    .fixedSize()
-                    .position(l.point)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityHidden(true)
     }
 }
 
@@ -410,13 +316,13 @@ private struct BayProbeCard: View {
             }
         }
         .padding(14)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     @ViewBuilder
     private func currentLine(_ c: (east: Double, north: Double)) -> some View {
         let speed = (c.east * c.east + c.north * c.north).squareRoot()
-        let kn = speed * BaySceneView.knots
+        let kn = speed * BayWaterPanel.knots
         let toward = (atan2(c.east, c.north) * 180 / .pi + 360).truncatingRemainder(dividingBy: 360)
         HStack(spacing: 8) {
             Image(systemName: "location.north.fill")
@@ -492,7 +398,7 @@ private struct BayProbeCurve: View {
 
 // MARK: - Info
 
-private struct BaySceneInfoSheet: View {
+struct BaySceneInfoSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -516,138 +422,3 @@ private struct BaySceneInfoSheet: View {
     }
 }
 
-// MARK: - Metal view
-
-struct BaySceneMetalView: UIViewRepresentable {
-    let model: BaySceneModel
-    let mesh: TideMesh
-    let geometry: BaySceneGeometry
-    let onPick: (SIMD2<Double>) -> Void
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeUIView(context: Context) -> MTKView {
-        let view = MTKView(frame: .zero, device: MTLCreateSystemDefaultDevice())
-        view.isOpaque = true
-        view.backgroundColor = .black
-        guard let renderer = BaySceneRenderer(view: view, model: model, mesh: mesh, geometry: geometry) else { return view }
-        let c = context.coordinator
-        c.renderer = renderer
-        c.view = view
-        view.delegate = renderer
-
-        let pan = UIPanGestureRecognizer(target: c, action: #selector(Coordinator.pan(_:)))
-        pan.maximumNumberOfTouches = 1
-        let tilt = UIPanGestureRecognizer(target: c, action: #selector(Coordinator.tilt(_:)))
-        tilt.minimumNumberOfTouches = 2
-        tilt.maximumNumberOfTouches = 2
-        let pinch = UIPinchGestureRecognizer(target: c, action: #selector(Coordinator.pinch(_:)))
-        let rotate = UIRotationGestureRecognizer(target: c, action: #selector(Coordinator.rotate(_:)))
-        let doubleTap = UITapGestureRecognizer(target: c, action: #selector(Coordinator.doubleTap(_:)))
-        doubleTap.numberOfTapsRequired = 2
-        let twoFingerTap = UITapGestureRecognizer(target: c, action: #selector(Coordinator.zoomOut(_:)))
-        twoFingerTap.numberOfTouchesRequired = 2
-        // A short pinch also looks like a two-finger tap; only zoom out when
-        // no pinch, twist or tilt happened.
-        twoFingerTap.require(toFail: pinch)
-        twoFingerTap.require(toFail: rotate)
-        twoFingerTap.require(toFail: tilt)
-        let tap = UITapGestureRecognizer(target: c, action: #selector(Coordinator.tap(_:)))
-        tap.require(toFail: doubleTap)
-        for g in [pan, tilt, pinch, rotate, doubleTap, twoFingerTap, tap] as [UIGestureRecognizer] {
-            g.delegate = c
-            view.addGestureRecognizer(g)
-        }
-        return view
-    }
-
-    func updateUIView(_ view: MTKView, context: Context) {
-        context.coordinator.onPick = onPick
-    }
-
-    @MainActor
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var renderer: BaySceneRenderer?
-        weak var view: MTKView?
-        var onPick: ((SIMD2<Double>) -> Void)?
-        private var last: CGPoint = .zero
-        private var tiltLast: CGPoint = .zero
-        /// Finger spread when the two-finger gesture began, and what it turned out to be.
-        private var tiltSpread: CGFloat = 0
-        private var twoFinger: TwoFinger = .undecided
-        private enum TwoFinger { case undecided, tilt, pinch }
-
-        @objc func pan(_ g: UIPanGestureRecognizer) {
-            guard let r = renderer, let v = view else { return }
-            let p = g.location(in: v)
-            switch g.state {
-            case .began:
-                r.camera.velocity = .zero
-                last = p
-            case .changed:
-                r.camera.drag(from: last, to: p, in: v.bounds.size)
-                last = p
-            case .ended:
-                r.camera.fling(velocity: g.velocity(in: v), at: p, in: v.bounds.size)
-            default: break
-            }
-        }
-
-        @objc func tilt(_ g: UIPanGestureRecognizer) {
-            guard let r = renderer, let v = view else { return }
-            let t = g.translation(in: v)
-            guard g.numberOfTouches == 2 else { return }
-            let a = g.location(ofTouch: 0, in: v), b = g.location(ofTouch: 1, in: v)
-            let spread = hypot(a.x - b.x, a.y - b.y)
-            if g.state == .began {
-                tiltLast = .zero
-                tiltSpread = spread
-                twoFinger = .undecided
-            }
-            let dy = t.y - tiltLast.y
-            tiltLast = t
-            // Decide once per gesture: fingers sliding up or down together
-            // tilt; fingers spreading or closing pinch (and never tilt).
-            if twoFinger == .undecided {
-                let spreadChange = abs(spread - tiltSpread)
-                if spreadChange > 18 { twoFinger = .pinch }
-                else if abs(t.y) > 22, abs(t.y) > abs(t.x) * 1.5 { twoFinger = .tilt }
-                else { return }
-            }
-            guard twoFinger == .tilt else { return }
-            r.camera.tilt(by: -Double(dy) * 0.006)
-        }
-
-        @objc func pinch(_ g: UIPinchGestureRecognizer) {
-            guard let r = renderer, let v = view, g.numberOfTouches >= 2 || g.state == .changed else { return }
-            // While tilting, the spread wobbles a little: don't zoom on it.
-            if twoFinger == .tilt { g.scale = 1; return }
-            r.camera.velocity = .zero
-            r.camera.zoom(by: Double(g.scale), about: g.location(in: v), in: v.bounds.size)
-            g.scale = 1
-        }
-
-        @objc func rotate(_ g: UIRotationGestureRecognizer) {
-            guard let r = renderer, let v = view else { return }
-            r.camera.rotate(by: Double(g.rotation), about: g.location(in: v), in: v.bounds.size)
-            g.rotation = 0
-        }
-
-        @objc func tap(_ g: UITapGestureRecognizer) {
-            guard let r = renderer, let v = view, let p = r.pick(g.location(in: v), in: v.bounds.size) else { return }
-            onPick?(p)
-        }
-
-        @objc func doubleTap(_ g: UITapGestureRecognizer) {
-            guard let r = renderer, let v = view, let p = r.pick(g.location(in: v), in: v.bounds.size) else { return }
-            r.camera.fly(to: p, distance: r.camera.distance * 0.45)
-        }
-
-        @objc func zoomOut(_ g: UITapGestureRecognizer) {
-            guard let r = renderer else { return }
-            r.camera.fly(to: r.camera.target, distance: r.camera.distance * 2.2)
-        }
-
-        func gestureRecognizer(_ a: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith b: UIGestureRecognizer) -> Bool { true }
-    }
-}

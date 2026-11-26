@@ -19,25 +19,40 @@ struct BayUniforms {
     float4 probe;       // xy probe (m), z probe on, w camera distance (m)
     float4 base;        // x minX, y minY, z width, w height (m), of the base map
     float4 motion;      // x chance (0...1) that each particle respawns into the view this frame, as the camera moves
+                        // y 1 when drawn into the map (MapLibre draws the land and the open sea)
+                        // z 1 when the map is dark
 };
+
+/// Drawn inside the map: no fog, no base map, and transparent beyond the model.
+static bool inMap(constant BayUniforms &U) { return U.motion.y > 0.5; }
 
 constant float3 kBackground = float3(0.016, 0.031, 0.043);
 /// Water beyond the model: calm and dim.
 constant float3 kOcean = float3(0.075, 0.150, 0.200);
 constant float3 kLand = float3(0.204, 0.235, 0.251);
 
-/// Distance (m) inside the model's box; negative outside.
-static float boxDistance(float2 p, constant BayUniforms &U) {
-    float2 lo = p - U.bounds.xy, hi = U.bounds.xy + U.bounds.zw - p;
-    return min(min(lo.x, hi.x), min(lo.y, hi.y));
+/// 0 at a box side, 1 a `band` (m) inside it: smootherstep, so the fade has no
+/// visible start or end.
+static float edgeRamp(float d, float band) {
+    float t = saturate((d - 150.0) / band);
+    return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
 }
 
-/// 1 well inside the model, 0 over its last ~2 km and beyond (wider when
-/// zoomed far out), where the base map takes over, so the cut edge of the
-/// mesh never shows.
+/// 1 well inside the model, 0 at its box edge and beyond, where the map's
+/// own water takes over, so the cut edge of the mesh never shows. The band
+/// grows with the distance from the camera, so it stays wide on screen at any
+/// zoom and towards the horizon when tilted. Each side fades on its own and
+/// the four multiply, so the corners round off instead of creasing.
 static float modelWeight(float2 p, constant BayUniforms &U) {
-    float band = clamp(U.probe.w * 0.06, 2000.0, 6000.0);
-    return smoothstep(400.0, 400.0 + band, boxDistance(p, U));
+    float view = distance(float3(p, 0), U.cameraPos.xyz);
+    float band = clamp(view * 0.15, 2500.0, 6000.0);
+    float2 lo = p - U.bounds.xy, hi = U.bounds.xy + U.bounds.zw - p;
+    return edgeRamp(lo.x, band) * edgeRamp(lo.y, band) * edgeRamp(hi.x, band) * edgeRamp(hi.y, band);
+}
+
+/// The basemap's water (`MapPalette`), which the model's water blends into at its edge.
+static float3 mapWater(constant BayUniforms &U) {
+    return U.motion.z > 0.5 ? float3(0.063, 0.161, 0.227) : float3(0.741, 0.831, 0.886);
 }
 
 /// The base map's ocean as lit (before fog); the model's water fades to exactly this.
@@ -52,6 +67,7 @@ static float2 baseUV(float2 p, constant BayUniforms &U) {
 }
 
 static float3 fogged(float3 c, float3 world, constant BayUniforms &U) {
+    if (inMap(U)) return c;
     float d = distance(world, U.cameraPos.xyz);
     float f = smoothstep(U.viewport.w * 0.35, U.viewport.w, d);
     return mix(c, kBackground, f * 0.85);
@@ -177,6 +193,16 @@ fragment float4 floor_fragment(FloorOut in [[stage_in]], constant BayUniforms &U
     float c5 = 1 - smoothstep(0.0, 1.2, abs(fract(d / 5.0 + 0.5) - 0.5) * 5.0 / w);
     float c20 = 1 - smoothstep(0.0, 1.4, abs(fract(d / 20.0 + 0.5) - 0.5) * 20.0 / w);
     c += float3(0.05, 0.09, 0.10) * (0.5 * c5 + c20) * step(0.5, d);
+    if (inMap(U)) {
+        // Toward the box edge the floor turns into the map's water (under the
+        // water, which does too); the flats let the map show through, so the
+        // shore meets the basemap softly.
+        float w = modelWeight(in.world.xy, U);
+        float deep = smoothstep(1.0, 7.0, d);
+        c = mix(mapWater(U), c, w * mix(0.45, 1.0, deep));
+        float a = mix(0.35, 1.0, deep) * min(w * 3.0, 1.0);
+        return float4(c * a, a);
+    }
     return float4(fogged(c, in.world, U), 1);
 }
 
@@ -207,9 +233,9 @@ vertex WaterOut water_vertex(uint vid [[vertex_id]],
     return o;
 }
 
-/// Blue below mean sea level through to amber above, as on the Tide Globe.
+/// Blue below mean sea level through to amber above, as in the ocean tide.
 static float3 levelColour(float x) {
-    float3 lo2 = float3(0.42, 0.70, 0.95), lo1 = float3(0.16, 0.42, 0.72), mid = float3(0.05, 0.16, 0.24);
+    float3 lo2 = float3(0.42, 0.70, 0.95), lo1 = float3(0.16, 0.42, 0.72), mid = float3(0.10, 0.25, 0.34);
     float3 hi1 = float3(0.92, 0.56, 0.30), hi2 = float3(1.0, 0.86, 0.66);
     x = clamp(x, -1.0, 1.0);
     if (x < 0) return x < -0.5 ? mix(lo1, lo2, (-x - 0.5) * 2) : mix(mid, lo1, -x * 2);
@@ -219,7 +245,7 @@ static float3 levelColour(float x) {
 /// Current speed: still water dark teal, through harbor blue, to pale gold.
 static float3 speedColour(float x) {
     x = clamp(x, 0.0, 1.0);
-    float3 a = float3(0.04, 0.12, 0.17), b = float3(0.12, 0.42, 0.62), c = float3(0.44, 0.75, 0.86), d = float3(1.0, 0.86, 0.55);
+    float3 a = float3(0.09, 0.24, 0.34), b = float3(0.14, 0.45, 0.66), c = float3(0.44, 0.75, 0.86), d = float3(1.0, 0.86, 0.55);
     if (x < 0.35) return mix(a, b, x / 0.35);
     if (x < 0.7) return mix(b, c, (x - 0.35) / 0.35);
     return mix(c, d, (x - 0.7) / 0.3);
@@ -244,8 +270,15 @@ fragment float4 water_fragment(WaterOut in [[stage_in]], constant BayUniforms &U
     a = in.column < 0.05 ? 0.0 : a;
     // Over the last ~2 km before the box edge, become the base map's ocean.
     float w = modelWeight(in.world.xy, U);
-    c = mix(oceanShade(in.world, U), c, w);
-    a = mix(1.0, a, w);
+    if (inMap(U)) {
+        // Colour first, then coverage: the water lightens (or darkens) into the
+        // map's own, so there's no dark film ending at a line.
+        c = mix(mapWater(U), c, w);
+        a *= min(w * 3.0, 1.0);
+    } else {
+        c = mix(oceanShade(in.world, U), c, w);
+        a = mix(1.0, a, w);
+    }
     c = fogged(c, in.world, U);
     return float4(c * a, a);
 }
@@ -286,6 +319,15 @@ fragment float4 land_fragment(LandOut in [[stage_in]], constant BayUniforms &U [
     float3 c = kLand * (0.82 + 0.22 * U.sunDir.w);
     c = mix(c, float3(0.50, 0.60, 0.64), edge * 0.8);
     return float4(fogged(c, in.world, U), 1);
+}
+
+/// In the map: the model's land, depth only, so the seafloor doesn't show
+/// through the shore when the view is tilted. The map draws the land itself.
+fragment float4 occluder_fragment(LandOut in [[stage_in]], constant BayUniforms &U [[buffer(2)]],
+                                  texture2d<float> mask [[texture(0)]], sampler s [[sampler(0)]]) {
+    float2 uv = flowUV(in.world.xy, U);
+    if (any(uv < 0.0) || any(uv > 1.0) || mask.sample(s, uv).r > 0.5) discard_fragment();
+    return float4(0);
 }
 
 fragment float4 ocean_fragment(LandOut in [[stage_in]], constant BayUniforms &U [[buffer(2)]],
@@ -520,4 +562,28 @@ fragment float4 ring_fragment(RingOut in [[stage_in]]) {
     float dot = 1 - smoothstep(0.16, 0.16 + w, r);
     float a = max(ring, dot) * 0.95;
     return float4(float3(1.0, 0.72, 0.45) * a, a);
+}
+
+// MARK: - Into the map
+
+struct CompositeOut {
+    float4 position [[position]];
+    float2 uv;
+};
+
+/// One triangle over the whole screen.
+vertex CompositeOut composite_vertex(uint vid [[vertex_id]]) {
+    float2 p = float2((vid << 1) & 2, vid & 2);
+    CompositeOut o;
+    o.position = float4(p * 2 - 1, 1, 1);
+    o.uv = float2(p.x, 1 - p.y);
+    return o;
+}
+
+/// The scene, drawn offscreen with its own depth and MSAA, laid over the map
+/// (premultiplied), faded in with zoom.
+fragment float4 composite_fragment(CompositeOut in [[stage_in]], texture2d<float> scene [[texture(0)]],
+                                   constant float &opacity [[buffer(0)]]) {
+    constexpr sampler s(filter::nearest, address::clamp_to_edge);
+    return scene.sample(s, in.uv) * opacity;
 }

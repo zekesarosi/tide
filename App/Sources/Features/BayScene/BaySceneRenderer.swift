@@ -21,13 +21,19 @@ struct BayUniforms {
     var motion = SIMD4<Float>()
 }
 
-/// Draws San Francisco Bay in 3D: the seafloor, the water at its level now,
-/// the land around it, and the currents as drifting particles. The tide and
-/// the currents are evaluated on the GPU at every mesh node each frame the
-/// clock moves, from the harmonic constants (plus the live forecast residual,
-/// when there is one).
+/// Draws San Francisco Bay in 3D inside the map: the seafloor, the water at
+/// its level now, and the currents as drifting particles. The tide and the
+/// currents are evaluated on the GPU at every mesh node each frame the clock
+/// moves, from the harmonic constants (plus the live forecast residual, when
+/// there is one).
+///
+/// It runs inside MapLibre's frame (`BayWaterLayer`): `render` encodes the
+/// tide, the particles and the scene into the map's command buffer before the
+/// map draws, into an offscreen target with its own depth and MSAA; `composite`
+/// then lays that over the map in the map's own pass. MapLibre draws the land
+/// and the open sea; the scene fades into them across the model's box edge.
 @MainActor
-final class BaySceneRenderer: NSObject, MTKViewDelegate {
+final class BaySceneRenderer {
     static let maxConstituents = 24
     static let particleCount = 11_000
     static let trailLength = 24
@@ -37,7 +43,6 @@ final class BaySceneRenderer: NSObject, MTKViewDelegate {
     static let maskWidth = 4096
 
     let device: MTLDevice
-    private let queue: MTLCommandQueue
     private let model: BaySceneModel
     private let geometry: BaySceneGeometry
     private let mesh: TideMesh
@@ -46,10 +51,7 @@ final class BaySceneRenderer: NSObject, MTKViewDelegate {
     private let particlePipeline: MTLComputePipelineState
     private let flowPipeline: MTLRenderPipelineState
     private let floorPipeline: MTLRenderPipelineState
-    private let landPipeline: MTLRenderPipelineState
-    private let oceanPipeline: MTLRenderPipelineState
-    private let baseTexture: MTLTexture
-    private let baseBounds: SIMD4<Float>
+    private let occluderPipeline: MTLRenderPipelineState
     private let wallPipeline: MTLRenderPipelineState
     private let waterPipeline: MTLRenderPipelineState
     private let waterWallPipeline: MTLRenderPipelineState
@@ -57,6 +59,11 @@ final class BaySceneRenderer: NSObject, MTKViewDelegate {
     private let ringPipeline: MTLRenderPipelineState
     private let depthWrite: MTLDepthStencilState
     private let depthRead: MTLDepthStencilState
+    private let depthIgnore: MTLDepthStencilState
+    private let library: MTLLibrary
+    private let sampleCount: Int
+    private static let colourFormat = MapOverlayTarget.colourFormat
+    private static let depthFormat = MapOverlayTarget.depthFormat
     private let sampler: MTLSamplerState
 
     private let nodeBuffer: MTLBuffer
@@ -78,53 +85,48 @@ final class BaySceneRenderer: NSObject, MTKViewDelegate {
     private let flowTexture: MTLTexture
     private let flowPass = MTLRenderPassDescriptor()
 
+    /// The offscreen scene, the map's size in pixels.
+    private let target: MapOverlayTarget
+
+    /// Where the map's camera is, in scene metres. Set by the layer each frame.
     var camera = BayCamera()
-    private var lastCamera = BayCamera()
     private var lastFrame: CFTimeInterval?
     private var lastEval: (time: Date, surface: Bool, residual: Date?)?
     private var lastDrawn: (time: Date, camera: BayCamera, size: CGSize, key: String)?
-    private var lastOverlay: CFTimeInterval = 0
-    private var overlayKey = ""
     private var historyHead = 0
     private var resetParticles = true
     /// The camera the particles were last stepped under, to measure how far the view moved.
     private var particleCamera: BayCamera?
     private var frameSeed: UInt32 = 1
     private var flowWasShown = false
-    private let fixedFPS: Int
-    private var benchmark: BaySceneBenchmark?
     private var shimmerClock: Double = 0
+    /// Set while `-BayBenchmark YES` runs (see `BaySceneBenchmark`).
+    var benchmark: BaySceneBenchmark?
+    /// The map is dark: the water's edge blends into the dark basemap's water.
+    var dark = false
 
-    init?(view: MTKView, model: BaySceneModel, mesh: TideMesh, geometry: BaySceneGeometry) {
-        guard let device = view.device ?? MTLCreateSystemDefaultDevice(),
-              let queue = device.makeCommandQueue(),
-              let library = device.makeDefaultLibrary() else { return nil }
+    init?(device: MTLDevice, model: BaySceneModel, mesh: TideMesh, geometry: BaySceneGeometry) {
+        guard let queue = device.makeCommandQueue(), let library = device.makeDefaultLibrary() else { return nil }
         self.device = device
-        self.queue = queue
+        self.library = library
         self.model = model
         self.mesh = mesh
         self.geometry = geometry
-        view.device = device
-        view.colorPixelFormat = .bgra8Unorm
-        view.depthStencilPixelFormat = .depth32Float
-        view.depthStencilStorageMode = .memoryless
-        let defaults = UserDefaults.standard
-        let msaa = defaults.integer(forKey: "BayMSAA")
-        view.sampleCount = [1, 2, 4].contains(msaa) ? msaa : 4
-        view.clearColor = MTLClearColor(red: 0.016, green: 0.031, blue: 0.043, alpha: 1)
-        fixedFPS = defaults.integer(forKey: "BayFPS")
-        view.preferredFramesPerSecond = fixedFPS > 0 ? fixedFPS : 60
-        if BaySceneBenchmark.isEnabled {
-            benchmark = BaySceneBenchmark(config: "MSAA \(view.sampleCount)× · \(mesh.nodeCount) nodes · \(mesh.triangleCount) triangles · \(Self.particleCount) particles · \(UIDevice.current.model)")
-        }
+        let msaa = UserDefaults.standard.integer(forKey: "BayMSAA")
+        sampleCount = [1, 2, 4].contains(msaa) ? msaa : 4
+        let sceneSamples = sampleCount
+        guard let target = MapOverlayTarget(device: device, library: library, sampleCount: sampleCount) else { return nil }
+        self.target = target
 
-        func pipeline(_ v: String, _ f: String, blend: Bool = false, format: MTLPixelFormat? = nil, depth: Bool = true, samples: Int? = nil) -> MTLRenderPipelineState? {
+        func pipeline(_ v: String, _ f: String, blend: Bool = false, format: MTLPixelFormat? = nil, depth: Bool = true, samples: Int? = nil,
+                      writesColour: Bool = true) -> MTLRenderPipelineState? {
             let d = MTLRenderPipelineDescriptor()
             d.vertexFunction = library.makeFunction(name: v)
             d.fragmentFunction = library.makeFunction(name: f)
-            d.colorAttachments[0].pixelFormat = format ?? view.colorPixelFormat
-            d.depthAttachmentPixelFormat = depth ? view.depthStencilPixelFormat : .invalid
-            d.rasterSampleCount = samples ?? view.sampleCount
+            d.colorAttachments[0].pixelFormat = format ?? Self.colourFormat
+            if !writesColour { d.colorAttachments[0].writeMask = [] }
+            d.depthAttachmentPixelFormat = depth ? Self.depthFormat : .invalid
+            d.rasterSampleCount = samples ?? sceneSamples
             if blend {
                 let c = d.colorAttachments[0]!
                 c.isBlendingEnabled = true
@@ -140,14 +142,13 @@ final class BaySceneRenderer: NSObject, MTKViewDelegate {
               let flow = pipeline("flow_vertex", "flow_fragment", format: .rgba16Float, depth: false, samples: 1),
               let mask = pipeline("flow_vertex", "mask_fragment", format: .r8Unorm, depth: false, samples: 4),
               let floor = pipeline("floor_vertex", "floor_fragment"),
-              let land = pipeline("plane_vertex", "land_fragment"),
-              let ocean = pipeline("plane_vertex", "ocean_fragment"),
+              let occluder = pipeline("plane_vertex", "occluder_fragment", writesColour: false),
               let wall = pipeline("wall_vertex", "wall_fragment"),
               let water = pipeline("water_vertex", "water_fragment", blend: true),
               let waterWall = pipeline("wall_vertex", "wall_fragment", blend: true),
               let trail = pipeline("trail_vertex", "trail_fragment", blend: true),
               let ring = pipeline("ring_vertex", "ring_fragment", blend: true) else { return nil }
-        evalPipeline = ep; particlePipeline = pp; flowPipeline = flow; floorPipeline = floor; landPipeline = land; oceanPipeline = ocean
+        evalPipeline = ep; particlePipeline = pp; flowPipeline = flow; floorPipeline = floor; occluderPipeline = occluder
         wallPipeline = wall; waterPipeline = water; waterWallPipeline = waterWall; trailPipeline = trail; ringPipeline = ring
 
         func depthState(_ compare: MTLCompareFunction, write: Bool) -> MTLDepthStencilState? {
@@ -162,8 +163,9 @@ final class BaySceneRenderer: NSObject, MTKViewDelegate {
         sd.sAddressMode = .clampToEdge
         sd.tAddressMode = .clampToEdge
         guard let dw = depthState(.less, write: true), let dr = depthState(.lessEqual, write: false),
+              let di = depthState(.always, write: false),
               let smp = device.makeSamplerState(descriptor: sd) else { return nil }
-        depthWrite = dw; depthRead = dr; sampler = smp
+        depthWrite = dw; depthRead = dr; depthIgnore = di; sampler = smp
 
         func buffer<T>(_ a: [T]) -> MTLBuffer? {
             a.withUnsafeBytes { raw in raw.baseAddress.flatMap { device.makeBuffer(bytes: $0, length: raw.count) } }
@@ -199,42 +201,16 @@ final class BaySceneRenderer: NSObject, MTKViewDelegate {
         guard let mt = Self.makeMask(device: device, queue: queue, pipeline: mask, nodes: nb, indices: ib,
                                      indexCount: geometry.triangles.count, bounds: geometry.bounds, aspect: aspect) else { return nil }
         maskTexture = mt
-        guard let bt = Self.makeBaseTexture(device: device, map: model.baseMap) else { return nil }
-        baseTexture = bt
-        let p = geometry.projection
-        let sw = p.point(latitude: BaySceneBaseMap.latitudes.lowerBound, longitude: BaySceneBaseMap.longitudes.lowerBound)
-        let ne = p.point(latitude: BaySceneBaseMap.latitudes.upperBound, longitude: BaySceneBaseMap.longitudes.upperBound)
-        baseBounds = SIMD4(Float(sw.x), Float(sw.y), Float(ne.x - sw.x), Float(ne.y - sw.y))
-        super.init()
-        // Start over the Golden Gate and the Central Bay, tilted.
-        let gg = geometry.projection.point(latitude: 37.835, longitude: -122.452)
-        camera.target = gg
-        camera.distance = 30_000
-        camera.pitch = 0.7
-        camera.heading = 0
-        // Testing aids: -BaySceneCamera "lat,lon,distance,pitch,heading°".
-        if let s = UserDefaults.standard.string(forKey: "BaySceneCamera") {
-            let v = s.split(separator: ",").compactMap { Double($0) }
-            if v.count >= 3 {
-                camera.target = geometry.projection.point(latitude: v[0], longitude: v[1])
-                camera.distance = v[2]
-                if v.count >= 4 { camera.pitch = v[3] }
-                if v.count >= 5 { camera.heading = v[4] * .pi / 180 }
-            }
-        }
     }
 
-    /// Natural Earth land around the bay (all water if the file is missing).
-    private static func makeBaseTexture(device: MTLDevice, map: BaySceneBaseMap?) -> MTLTexture? {
-        let w = map?.width ?? 1, h = map?.height ?? 1
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: w, height: h, mipmapped: false)
-        d.usage = .shaderRead
-        guard let t = device.makeTexture(descriptor: d) else { return nil }
-        let pixels = map?.pixels ?? [0]
-        pixels.withUnsafeBytes { raw in
-            t.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: raw.baseAddress!, bytesPerRow: w)
+    /// The offscreen target at the map's drawable size; a new one starts the particles afresh.
+    private func ensureTarget(width: Int, height: Int) -> Bool {
+        guard let made = target.ensure(width: width, height: height) else { return false }
+        if made {
+            lastDrawn = nil
+            resetParticles = true
         }
-        return t
+        return true
     }
 
     /// Water coverage, rasterised once at 4× MSAA so the land's edge is smooth.
@@ -283,7 +259,8 @@ final class BaySceneRenderer: NSObject, MTKViewDelegate {
         }
     }
 
-    var landHeight: Float { 2.6 * exaggeration.water }
+    /// The banks' top: the map's ground, which MapLibre draws flat.
+    var landHeight: Float { 0 }
 
     /// Fewer particles zoomed out, so the whole bay reads as lines with gaps.
     var activeParticles: Int {
@@ -298,59 +275,36 @@ final class BaySceneRenderer: NSObject, MTKViewDelegate {
         return w / 14 * (model.calmFlow ? 0.4 : 1)
     }
 
-    // MARK: Picking
+    // MARK: Frame
 
-    /// The ground point under a view location (on the water plane).
-    func pick(_ p: CGPoint, in size: CGSize) -> SIMD2<Double>? {
-        camera.ground(at: p, in: size)
-    }
-
-    // MARK: MTKViewDelegate
-
-    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { lastDrawn = nil; resetParticles = true }
-
-    func draw(in view: MTKView) {
+    /// Encodes this frame's tide, particles and scene into the map's command
+    /// buffer, before the map draws. `viewProjection` takes scene metres to clip
+    /// space (the map's own matrix); `size` is in points, `pixels` the drawable.
+    func render(cmd: MTLCommandBuffer, viewProjection vp: simd_float4x4, size: CGSize, pixels: CGSize) {
         let now = CACurrentMediaTime()
         let raw: Double = lastFrame.map { now - $0 } ?? 1.0 / 60
         let dt: Double = min(max(raw, 1.0 / 240), 1.0 / 15)
         lastFrame = now
-        benchmark?.step(model: model, camera: &camera, now: now, dt: dt, geometry: geometry)
         model.advance(dt)
-        if let fly = model.flyRequest {
-            model.flyRequest = nil
-            camera.fly(to: fly.point, distance: fly.distance)
-        }
-        camera.step(dt)
-        camera.clamp(to: geometry.bounds)
+        guard ensureTarget(width: Int(pixels.width), height: Int(pixels.height)) else { return }
 
-        let size = view.bounds.size
-        let moving = camera != lastCamera || camera.isMoving
-        lastCamera = camera
         let flowOn = model.showsFlow
         if flowOn && !flowWasShown { resetParticles = true }
         flowWasShown = flowOn
-        if fixedFPS == 0 {
-            // 60 while anything moves; the particles alone drift at 30.
-            let want = moving || model.playing ? 60 : (flowOn ? 30 : 30)
-            if view.preferredFramesPerSecond != want { view.preferredFramesPerSecond = want }
-        }
-        updateOverlay(size: size, now: now)
+        let o = model.overlay
+        let drift = driftFactor(size: size)
+        if abs(o.driftFactor - drift) > o.driftFactor * 0.08 { o.driftFactor = drift }
 
         let key = "\(model.colourMode)|\(model.relief)|\(model.surfaceCurrents)|\(flowOn)|\(model.probe?.id.uuidString ?? "-")|\(residualKey?.timeIntervalSince1970 ?? 0)"
-        if !flowOn, let last = lastDrawn, last.time == model.liveTime, last.camera == camera, last.size == size, last.key == key {
-            return // nothing moved: keep the last frame
+        if !flowOn, let last = lastDrawn, last.time == model.liveTime, last.camera == camera, last.size == pixels, last.key == key {
+            return // nothing moved: the last frame is still in the target
         }
-        lastDrawn = (model.liveTime, camera, size, key)
-
-        let beforeDrawable = CACurrentMediaTime()
-        guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
-              let cmd = queue.makeCommandBuffer() else { return }
-        let afterDrawable = CACurrentMediaTime()
+        lastDrawn = (model.liveTime, camera, pixels, key)
+        let encodeStart = CACurrentMediaTime()
 
         let date = model.liveTime
         syncResidual()
         let ex = exaggeration
-        let vp = camera.viewProjection(size: size)
         var U = BayUniforms()
         U.viewProj = vp
         U.invViewProj = vp.inverse
@@ -362,9 +316,8 @@ final class BaySceneRenderer: NSObject, MTKViewDelegate {
         U.colour = SIMD4(mode, Self.levelScale, Self.speedScale, Float(shimmerClock.truncatingRemainder(dividingBy: 10_000)))
         let b = geometry.bounds
         U.bounds = SIMD4(Float(b.minX), Float(b.minY), Float(b.width), Float(b.height))
-        let scale = Float(view.contentScaleFactor)
-        U.viewport = SIMD4(Float(view.drawableSize.width), Float(view.drawableSize.height), 1.15 * scale, Float(camera.distance * 4 + 30_000))
-        let drift = driftFactor(size: size)
+        let scale = Float(pixels.width / max(size.width, 1))
+        U.viewport = SIMD4(Float(pixels.width), Float(pixels.height), 1.15 * scale, Float(camera.distance * 4 + 30_000))
         frameSeed = frameSeed &* 1_664_525 &+ 1_013_904_223
         U.flow = SIMD4(Float(drift * dt), Float(frameSeed >> 8), Float(dt), resetParticles ? 1 : 0)
         resetParticles = false
@@ -382,7 +335,7 @@ final class BaySceneRenderer: NSObject, MTKViewDelegate {
             reseed = Float(min(change * 2.5, 0.2)) // capped so a fast fling never restarts every trail at once
         }
         particleCamera = camera
-        U.motion = SIMD4(reseed, 0, 0, 0)
+        U.motion = SIMD4(reseed, 1, dark ? 1 : 0, 0)
         U.eval = SIMD4(Float(mesh.nodeCount), Float(min(mesh.constituents.count, Self.maxConstituents)), 0, 0)
         if let r = model.residual, residualBuffer != nil, let f = r.blend(at: date) {
             // w is the residual's weight: 1 inside the forecast, fading beyond it.
@@ -394,7 +347,6 @@ final class BaySceneRenderer: NSObject, MTKViewDelegate {
         U.eval2.w = Float(Self.trailLength)
         if let p = model.probe { U.probe = SIMD4(Float(p.point.x), Float(p.point.y), 1, 0) }
         U.probe.w = Float(camera.distance)
-        U.base = baseBounds
         let particles = activeParticles
 
         // 1. The tide and currents at every node, when the clock (or the inputs) moved.
@@ -417,19 +369,29 @@ final class BaySceneRenderer: NSObject, MTKViewDelegate {
             ce.endEncoding()
         }
 
-        // 3. The scene.
-        guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return }
+        // 3. The scene, offscreen.
+        guard let enc = cmd.makeRenderCommandEncoder(descriptor: target.pass) else { return }
+        enc.label = "Bay scene"
         let triCount = geometry.triangles.count
         enc.setFrontFacing(.counterClockwise)
 
+        // The model's land, depth only: it hides the seafloor behind the shore.
+        var landZ: Float = 0
+        enc.setRenderPipelineState(occluderPipeline)
+        enc.setDepthStencilState(depthWrite)
+        enc.setCullMode(.none)
+        enc.setVertexBytes(&U, length: MemoryLayout<BayUniforms>.stride, index: 2)
+        enc.setFragmentBytes(&U, length: MemoryLayout<BayUniforms>.stride, index: 2)
+        enc.setVertexBytes(&landZ, length: 4, index: 3)
+        enc.setFragmentTexture(maskTexture, index: 0)
+        enc.setFragmentSamplerState(sampler, index: 0)
+        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+
         // Seafloor
         enc.setRenderPipelineState(floorPipeline)
-        enc.setDepthStencilState(depthWrite)
         enc.setCullMode(.back)
         enc.setVertexBuffer(nodeBuffer, offset: 0, index: 0)
         enc.setVertexBuffer(gradientBuffer, offset: 0, index: 1)
-        enc.setVertexBytes(&U, length: MemoryLayout<BayUniforms>.stride, index: 2)
-        enc.setFragmentBytes(&U, length: MemoryLayout<BayUniforms>.stride, index: 2)
         enc.drawIndexedPrimitives(type: .triangle, indexCount: triCount, indexType: .uint32, indexBuffer: indexBuffer, indexBufferOffset: 0)
 
         // Banks
@@ -441,18 +403,6 @@ final class BaySceneRenderer: NSObject, MTKViewDelegate {
             enc.setVertexBuffer(stateBuffer, offset: 0, index: 3)
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: geometry.solidWalls.count)
         }
-
-        // Land, then the ocean beyond the model, as one base map.
-        var landZ = U.scale.z, seaZ: Float = 0
-        enc.setRenderPipelineState(landPipeline)
-        enc.setVertexBytes(&landZ, length: 4, index: 3)
-        enc.setFragmentTexture(maskTexture, index: 0)
-        enc.setFragmentTexture(baseTexture, index: 1)
-        enc.setFragmentSamplerState(sampler, index: 0)
-        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
-        enc.setRenderPipelineState(oceanPipeline)
-        enc.setVertexBytes(&seaZ, length: 4, index: 3)
-        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
 
         // Water
         enc.setRenderPipelineState(waterPipeline)
@@ -489,18 +439,20 @@ final class BaySceneRenderer: NSObject, MTKViewDelegate {
             enc.setVertexBytes(&z, length: 4, index: 4)
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
         }
-
         enc.endEncoding()
-        cmd.present(drawable)
+
         if let bench = benchmark {
             cmd.addCompletedHandler { cb in
                 let g = cb.gpuEndTime - cb.gpuStartTime
                 DispatchQueue.main.async { bench.recordGPU(seconds: g) }
             }
+            bench.recordFrame(encodeSeconds: CACurrentMediaTime() - encodeStart, waitSeconds: 0)
         }
-        cmd.commit()
-        benchmark?.recordFrame(encodeSeconds: (beforeDrawable - now) + (CACurrentMediaTime() - afterDrawable),
-                               waitSeconds: afterDrawable - beforeDrawable)
+    }
+
+    /// Lays the offscreen scene over the map, inside the map's render pass.
+    func composite(encoder enc: MTLRenderCommandEncoder, pass: MTLRenderPassDescriptor, opacity: Float) {
+        target.composite(encoder: enc, pass: pass, opacity: opacity, label: "Bay scene composite")
     }
 
     private func encodeEval(cmd: MTLCommandBuffer, date: Date, uniforms U: inout BayUniforms) {
@@ -569,37 +521,5 @@ final class BaySceneRenderer: NSObject, MTKViewDelegate {
             local = SIMD3(h.x * cos(minElevation), h.y * cos(minElevation), sin(minElevation))
         }
         return SIMD4(SIMD3<Float>(simd_normalize(local)), daylight)
-    }
-
-    // MARK: Labels
-
-    /// Projects the place names and the probe into view points, ~10 times a second while things move.
-    private func updateOverlay(size: CGSize, now: CFTimeInterval) {
-        let key = "\(camera.target)|\(camera.distance)|\(camera.heading)|\(camera.pitch)|\(size)|\(model.probe?.id.uuidString ?? "-")|\(model.relief)|\(String(describing: model.overlay.labelBand))"
-        guard key != overlayKey, now - lastOverlay > 0.1 else { return }
-        overlayKey = key
-        lastOverlay = now
-        let vp = camera.viewProjection(size: size)
-        func project(_ p: SIMD2<Double>, z: Float) -> CGPoint? {
-            let c = vp * SIMD4(Float(p.x), Float(p.y), z, 1)
-            guard c.w > 0 else { return nil }
-            let ndc = SIMD2(c.x, c.y) / c.w
-            guard abs(ndc.x) < 1.05, abs(ndc.y) < 1.05 else { return nil }
-            return CGPoint(x: CGFloat(ndc.x + 1) / 2 * size.width, y: CGFloat(1 - ndc.y) / 2 * size.height)
-        }
-        let land = landHeight
-        var labels: [BayPlacedLabel] = []
-        for place in BayPlace.all where camera.distance <= place.maxDistance {
-            let p = geometry.projection.point(latitude: place.latitude, longitude: place.longitude)
-            if let s = project(p, z: place.kind == .land ? land : 0), model.overlay.labelBand?.contains(s.y) ?? true {
-                labels.append(BayPlacedLabel(id: place.id, point: s, isWater: place.kind == .water))
-            }
-        }
-        let o = model.overlay
-        if o.labels != labels { o.labels = labels }
-        let probe = model.probe.flatMap { project($0.point, z: 0) }
-        if o.probePoint != probe { o.probePoint = probe }
-        let drift = driftFactor(size: size)
-        if abs(o.driftFactor - drift) > o.driftFactor * 0.08 { o.driftFactor = drift }
     }
 }
