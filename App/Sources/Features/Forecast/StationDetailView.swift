@@ -8,6 +8,8 @@ struct StationDetailView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(AppSettings.self) private var settings
     @State private var model: ForecastViewModel
+    /// Debug: `-ForecastMethodOpen YES` opens "How this forecast works" once the forecast loads.
+    @State private var showMethod = false
 
     init(station: Station) {
         _model = State(initialValue: ForecastViewModel(station: station))
@@ -72,6 +74,14 @@ struct StationDetailView: View {
             }
         }
         .refreshable { await reload() }
+        .navigationDestination(isPresented: $showMethod) {
+            if let result = model.result { ForecastDetailsView(result: result, unit: unit, tz: tz) }
+        }
+        .onChange(of: model.result != nil) { _, loaded in
+            #if DEBUG
+            if loaded, UserDefaults.standard.bool(forKey: "ForecastMethodOpen") { showMethod = true }
+            #endif
+        }
         .task(id: settings.forecastOptions) {
             await model.keepCurrent(env.forecasts, options: settings.forecastOptions)
         }

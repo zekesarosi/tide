@@ -47,7 +47,13 @@ struct RootView: View {
         }
         .tint(Theme.harbor)
         // Widgets open `tideforecast://station/<id>`.
-        .task { if BaySceneBenchmark.isEnabled || UserDefaults.standard.bool(forKey: "BaySceneOpen") { env.router.showBayScene() } }
+        .task {
+            if BaySceneBenchmark.isEnabled || UserDefaults.standard.bool(forKey: "BaySceneOpen") { env.router.showBayScene() }
+            #if DEBUG
+            // `-OpenStation noaa-coops:8518750` opens a station without the URL prompt.
+            if let id = UserDefaults.standard.string(forKey: "OpenStation") { pendingStationID = id; openPendingStation() }
+            #endif
+        }
         .onOpenURL { url in
             if AppGroup.isGlobeURL(url) {
                 env.router.showOceanTide()

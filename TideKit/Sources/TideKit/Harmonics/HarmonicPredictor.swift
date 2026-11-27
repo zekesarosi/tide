@@ -114,6 +114,20 @@ public struct HarmonicPredictor: Sendable {
         return (h, dh)
     }
 
+    /// The individual constituent waves at `date`, largest first: each one's
+    /// node-corrected amplitude f·H, phase and speed, so a view can draw the
+    /// waves the tide is the sum of. Accurate for a few weeks either side.
+    public func waves(at date: Date) -> [TideWave] {
+        let s = segment(containing: date)
+        let dt = date.timeIntervalSince(s.center)
+        return terms.indices.map { i in
+            TideWave(name: terms[i].definition.name, amplitude: s.amplitudes[i],
+                     phase: (s.phases[i] + s.speeds[i] * dt).truncatingRemainder(dividingBy: 2 * .pi),
+                     speed: terms[i].speed, reference: date)
+        }
+        .sorted { $0.amplitude > $1.amplitude }
+    }
+
     /// Predicted height at a single instant (metres above the output datum).
     public func height(at date: Date) -> Double {
         evaluate(segment(containing: date), date).h
@@ -188,5 +202,24 @@ public struct HarmonicPredictor: Sendable {
             out.append(e)
         }
         return out
+    }
+}
+
+/// One harmonic constituent as a plain cosine: amplitude·cos(phase + ω·(t − reference)).
+public struct TideWave: Sendable, Hashable, Codable, Identifiable {
+    public var id: String { name }
+    public var name: String
+    /// Node-corrected amplitude f·H (metres).
+    public var amplitude: Double
+    /// Phase at `reference` (radians).
+    public var phase: Double
+    /// Angular speed (degrees per hour).
+    public var speed: Double
+    public var reference: Date
+
+    public var periodHours: Double { speed > 0 ? 360 / speed : .infinity }
+
+    public func height(at date: Date) -> Double {
+        amplitude * cos(phase + (speed * .pi / 180) * date.timeIntervalSince(reference) / 3_600)
     }
 }

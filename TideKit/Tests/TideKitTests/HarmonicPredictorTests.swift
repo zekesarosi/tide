@@ -95,6 +95,20 @@ final class HarmonicPredictorTests: XCTestCase {
         let d = Date(timeIntervalSince1970: 1_800_000_000)
         XCTAssertEqual(b.height(at: d) - a.height(at: d), 1.5, accuracy: 1e-12)
     }
+
+    /// The waves the method page draws add back up to the tide table.
+    func testWavesSumToPrediction() throws {
+        let p = try predictor("8518750")
+        let ref = Date(timeIntervalSince1970: 1_800_000_000)
+        let waves = p.waves(at: ref)
+        XCTAssertEqual(waves.first?.name, "M2")
+        XCTAssertEqual(waves.first?.periodHours ?? 0, 12.4206, accuracy: 1e-3)
+        for h in stride(from: 0.0, through: 72, by: 7) {
+            let t = ref + h * 3_600
+            let sum = p.meanLevel + waves.reduce(0) { $0 + $1.height(at: t) }
+            XCTAssertEqual(sum, p.height(at: t), accuracy: 1e-6)
+        }
+    }
 }
 
 enum Fixtures {

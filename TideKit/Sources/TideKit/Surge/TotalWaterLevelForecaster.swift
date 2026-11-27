@@ -154,6 +154,11 @@ public struct WaterLevelForecast: Sendable, Hashable, Codable {
     /// End of the weather-driven surge forecast; after it the forecast is the
     /// long-range outlook (tide table + typical surge). Nil if there is none.
     public var weatherHorizon: Date? = nil
+    /// The harmonic constituents behind the tide table at issue time, largest
+    /// first (nil for provider-supplied or non-tidal predictions).
+    public var tideWaves: [TideWave]? = nil
+    /// Mean sea level above the datum (Z₀ of the harmonic sum).
+    public var tideMeanLevel: Double? = nil
 
     public enum Method: String, Sendable, Hashable, Codable {
         /// Calibrated regression + AR(1) persistence (+ official blend).
@@ -341,7 +346,13 @@ public enum TotalWaterLevelForecaster {
             total: TimeSeries(points: total), totalLower: TimeSeries(points: lower), totalUpper: TimeSeries(points: upper),
             officialTotal: officialTotal, events: events, thresholds: input.thresholds, model: model.diagnostics,
             alerts: input.alerts.filter(\.isCoastal), nearbyStorms: nearby, notes: notes, method: method,
-            weatherHorizon: weatherHorizon)
+            weatherHorizon: weatherHorizon, tideWaves: harmonicWaves(astronomical, at: now),
+            tideMeanLevel: { if case .harmonic(let p) = astronomical { return p.meanLevel }; return nil }())
+    }
+
+    static func harmonicWaves(_ source: AstronomicalSource, at date: Date) -> [TideWave]? {
+        guard case .harmonic(let p) = source else { return nil }
+        return p.waves(at: date)
     }
 
     /// e-folding time for the forecast surge to relax to its typical value.
@@ -397,8 +408,10 @@ public enum TotalWaterLevelForecaster {
         d.trainingHours = residuals.count
         d.residualRMS = Stats.rms(residuals.values)
         d.persistenceEFoldingHours = p.phi > 0 && p.phi < 1 ? -1 / log(p.phi) : (p.phi >= 1 ? .infinity : 0)
-        return SurgeModel(features: [], coefficients: [offset], phi: p.phi, anchorHours: p.window,
-                          leadErrors: p.leadErrors, signalSigma: 0, diagnostics: d)
+        var m = SurgeModel(features: [], coefficients: [offset], phi: p.phi, anchorHours: p.window,
+                           leadErrors: p.leadErrors, signalSigma: 0, diagnostics: d)
+        m.recordDiagnostics()
+        return m
     }
 
     static func blendedFallback(residuals: TimeSeries) -> SurgeModel {

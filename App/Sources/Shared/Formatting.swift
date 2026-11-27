@@ -6,7 +6,7 @@ enum Fmt {
     static func length(_ meters: Double, _ unit: LengthUnit, signed: Bool = false, digits: Int? = nil) -> String {
         let v = unit.fromMeters(meters)
         let d = digits ?? (unit == .feet ? 1 : 2)
-        let s = String(format: "%\(signed ? "+" : "").\(d)f", v)
+        let s = String(format: "%\(signed ? "+" : "").\(d)f", v).replacingOccurrences(of: "-", with: "\u{2212}")
         return "\(s) \(unit.symbol)"
     }
 

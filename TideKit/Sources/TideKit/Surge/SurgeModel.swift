@@ -166,6 +166,10 @@ public struct SurgeModel: Sendable, Hashable, Codable {
             let ratio = h.model24 > 0 ? min(1, h.blended24 / h.model24) : 1
             model.leadErrors = model.leadErrors.map { LeadError(lead: $0.lead, rms: $0.lead >= 6 ? $0.rms * ratio : $0.rms) }
         }
+        model.recordDiagnostics()
+        var named: [String: Double] = ["intercept": beta[0]]
+        for (i, f) in features.enumerated() { named["\(f.kind.rawValue)@\(Int(f.memoryHours))"] = beta[i + 1] }
+        model.diagnostics.coefficients = named
         return model
     }
 
@@ -175,6 +179,13 @@ public struct SurgeModel: Sendable, Hashable, Codable {
         SurgeModel(features: [Feature(kind: .pressure, memoryHours: 3)], coefficients: [meanOffset, -0.0099], phi: 0, anchorHours: 3,
                    leadErrors: [LeadError(lead: 1, rms: sigma)], signalSigma: 0.1,
                    diagnostics: SurgeModelDiagnostics(inverseBarometerCmPerHPa: -0.99, calibrated: false))
+    }
+
+    /// Copies the persistence and lead errors into the diagnostics.
+    mutating func recordDiagnostics() {
+        diagnostics.persistencePhi = phi
+        diagnostics.anchorHours = anchorHours
+        diagnostics.leadErrors = leadErrors
     }
 
     // MARK: - Prediction
@@ -467,6 +478,15 @@ public struct SurgeModelDiagnostics: Sendable, Hashable, Codable {
     public var modelWeight: Double = 1
     public var usesTideInteraction: Bool = false
     public var calibrated: Bool
+    /// Hourly decay φ of the carried-forward model error (nil in older caches).
+    public var persistencePhi: Double? = nil
+    /// Hours averaged for the current model error.
+    public var anchorHours: Int? = nil
+    /// Empirical RMS error by lead hour on the training data (m).
+    public var leadErrors: [SurgeModel.LeadError]? = nil
+    /// Fitted coefficients by feature, for the method page: "pressure@3",
+    /// "windX@18", "tideLevel@0", …, and "intercept" (m per unit).
+    public var coefficients: [String: Double]? = nil
 
     /// 1 − (model / persistence) squared-error ratio.
     public var skillVsPersistence: Double? {

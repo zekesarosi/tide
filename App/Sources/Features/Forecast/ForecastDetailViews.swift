@@ -189,54 +189,7 @@ struct AllTidesView: View {
     }
 }
 
-// MARK: - How this forecast works
-
-struct ForecastDetailsView: View {
-    let result: ForecastResult
-    let unit: LengthUnit
-    let tz: TimeZone
-
-    var body: some View {
-        let f = result.forecast
-        ScrollView {
-            VStack(alignment: .leading, spacing: Theme.sectionGap) {
-                VStack(alignment: .leading, spacing: 10) {
-                    SectionLabel("The method")
-                    Text("Tide predictions are computed on this phone from NOAA's harmonic constants for the station. They match NOAA's own tide tables to within a millimetre.")
-                    Text("The difference between the measured water and the tide table is the surge. A model trained on this station's last 30 days links it to air pressure, wind and the tide itself, then carries today's anomaly forward.")
-                    if f.surge.contains(where: { $0.officialWeight > 0 }) {
-                        Text("Where the National Weather Service issues its own coastal forecast, the two are blended, each weighted by its recent accuracy.")
-                    }
-                }
-                .font(.subheadline)
-                .foregroundStyle(Theme.ink)
-
-                VStack(alignment: .leading, spacing: 10) {
-                    SectionLabel("Water above the tide table")
-                    SurgeChartView(forecast: f, unit: unit, tz: tz)
-                }
-
-                VStack(alignment: .leading, spacing: 10) {
-                    SectionLabel("Model")
-                    ModelDiagnosticsView(forecast: f, unit: unit)
-                }
-
-                VStack(alignment: .leading, spacing: 10) {
-                    SectionLabel("Data sources")
-                    SourcesView(result: result, notes: f.notes)
-                }
-
-                Text("Forecasts are guidance only and not for navigation. Always follow official warnings.")
-                    .font(.caption)
-                    .foregroundStyle(Theme.inkSecondary)
-            }
-            .padding(Theme.margin)
-        }
-        .background(Theme.surface)
-        .navigationTitle("How this forecast works")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
+// MARK: - Model details (the method itself is in ForecastMethodView)
 
 struct ModelDiagnosticsView: View {
     let forecast: WaterLevelForecast

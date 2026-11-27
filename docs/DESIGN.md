@@ -70,6 +70,9 @@ Spacing is on a 4 pt grid: 20 pt screen margins, 26 pt between sections and
   * the flood outlook ruler;
   * why the water is high, as driver bars;
   * confidence;
-  * a link to "How this forecast works" (method, surge chart, model diagnostics,
-    sources).
+  * a link to "How this forecast works": the method in seven numbered steps
+    (tide as a sum of harmonic waves, the surge regression, memory, the NWS
+    blend, uncertainty, flood odds, track record), each with a live chart
+    drawn from this station's forecast and its equation, then model
+    diagnostics and sources.
 * **Widgets:** the same tokens, with Rounded Thin numerals and the swell forecast line.
