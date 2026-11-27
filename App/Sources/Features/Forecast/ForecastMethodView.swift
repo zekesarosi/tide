@@ -914,21 +914,21 @@ private struct WindRose: View {
             // Compass ring.
             ctx.stroke(Path(ellipseIn: CGRect(x: c.x - R, y: c.y - R, width: 2 * R, height: 2 * R)), with: .color(Theme.hairline), lineWidth: 1)
             for deg in stride(from: 0.0, to: 360, by: 45) {
-                let a = deg * .pi / 180
+                let a = CGFloat(deg) * .pi / 180
                 var p = Path()
                 p.move(to: CGPoint(x: c.x + sin(a) * R * 0.92, y: c.y - cos(a) * R * 0.92))
                 p.addLine(to: CGPoint(x: c.x + sin(a) * R, y: c.y - cos(a) * R))
                 ctx.stroke(p, with: .color(Theme.inkSecondary.opacity(0.6)), lineWidth: 1)
             }
             for (label, deg) in [("N", 0.0), ("E", 90.0), ("S", 180.0), ("W", 270.0)] {
-                let a = deg * .pi / 180
+                let a = CGFloat(deg) * .pi / 180
                 ctx.draw(Text(label).font(.caption2.weight(.semibold)).foregroundStyle(Theme.inkSecondary),
                          at: CGPoint(x: c.x + sin(a) * (R + 9), y: c.y - cos(a) * (R + 9)))
             }
             // Response r(θ) = A cos(θ − θ*): two circles through the centre.
             func lobe(_ deg: Double) -> Path {
-                let a = deg * .pi / 180
-                let r = R * 0.45
+                let a = CGFloat(deg) * .pi / 180
+                let r: CGFloat = R * 0.45
                 let centre = CGPoint(x: c.x + sin(a) * r, y: c.y - cos(a) * r)
                 return Path(ellipseIn: CGRect(x: centre.x - r, y: centre.y - r, width: 2 * r, height: 2 * r))
             }
@@ -939,7 +939,7 @@ private struct WindRose: View {
             ctx.fill(lower, with: .color(Theme.harbor.opacity(0.18)))
             ctx.stroke(lower, with: .color(Theme.harbor), lineWidth: 1.5)
             // Arrow: wind blowing in from `fromDegrees`.
-            let a = fromDegrees * .pi / 180
+            let a = CGFloat(fromDegrees) * .pi / 180
             let tail = CGPoint(x: c.x + sin(a) * R * 0.98, y: c.y - cos(a) * R * 0.98)
             let tip = CGPoint(x: c.x + sin(a) * R * 0.2, y: c.y - cos(a) * R * 0.2)
             var arrow = Path()
@@ -947,7 +947,7 @@ private struct WindRose: View {
             arrow.addLine(to: tip)
             ctx.stroke(arrow, with: .color(Theme.ink), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
             let back = a + .pi
-            for side in [-0.45, 0.45] {
+            for side: CGFloat in [-0.45, 0.45] {
                 var h = Path()
                 h.move(to: tip)
                 h.addLine(to: CGPoint(x: tip.x - sin(back + side) * -8, y: tip.y + cos(back + side) * -8))
