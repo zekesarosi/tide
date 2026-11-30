@@ -162,6 +162,8 @@ struct AllTidesView: View {
         }
     }
 
+    private var rangeScale: TideRangeScale { TideRangeScale(forecast) }
+
     var body: some View {
         let days = days
         ScrollViewReader { proxy in
@@ -181,8 +183,7 @@ struct AllTidesView: View {
                                 Spacer()
                                 VStack(alignment: .trailing, spacing: 2) {
                                     Text(Fmt.length(e.total, unit)).font(.rowValue).monospacedDigit()
-                                    Text("\(Fmt.length(e.lower80, unit))–\(Fmt.length(e.upper80, unit))")
-                                        .font(.caption2).foregroundStyle(Theme.inkSecondary).monospacedDigit()
+                                    TideRangeBar(event: e, scale: rangeScale, unit: unit)
                                 }
                             }
                             .accessibilityElement(children: .combine)
@@ -196,6 +197,7 @@ struct AllTidesView: View {
             .background(Theme.mist)
             .navigationTitle("Tides")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar { TideRangeLegendButton(scale: rangeScale, unit: unit) }
             .onAppear {
                 // Open at today; the measured tides of the days before are a scroll up.
                 // The day before's last row goes under the navigation bar, leaving
