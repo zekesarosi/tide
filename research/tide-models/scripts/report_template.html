@@ -58,7 +58,7 @@ button.seg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
 .chart .tt { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 8px 10px; font: 12px/1.45 var(--f-data); color: var(--ink); box-shadow: 0 4px 16px rgba(0,0,0,.12); white-space: nowrap; z-index: 2; }
 .chart .tt b { font-weight: 500; }
 .chart .tt .sw { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; background: var(--c); }
-.grid4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; }
+.grid4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 18px 20px; }
 .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
 .small-title { font: 500 12px var(--f-data); color: var(--ink-2); }
 .tablewrap { overflow-x: auto; border: 1px solid var(--rule); border-radius: 10px; background: var(--surface); }
@@ -120,9 +120,10 @@ code { font: 13px var(--f-data); background: var(--wash); padding: 1px 5px; bord
 
 <section id="events">
   <h2>Storms, issued at 72, 48, 24 and 12 hours out</h2>
-  <p>Each panel is one forecast, issued at the grey vertical line. The thin blue lines are the five SurgeFormer ensemble members, and the blue band is the 80% (dark) and 95% (light) interval. The black line is what happened. Hover a panel to read every model's level at that hour.</p>
+  <p>Each panel is one forecast, issued at the grey vertical line; the surge view shows the forecast residual, the total view adds the tide table. The thin blue lines are the five SurgeFormer ensemble members, and the blue band is the 80% (dark) and 95% (light) interval. The black line is what happened. Hover a panel to read every model's level at that hour.</p>
   <div class="panel">
     <div class="controls" id="ev-buttons"><span class="lab">Event</span></div>
+    <div class="controls" id="ev-view"><span class="lab">Show</span></div>
     <div class="evhead"><h3 id="ev-title"></h3><span class="peak" id="ev-peak"></span></div>
     <p id="ev-note"></p>
     <div class="legend" id="ev-legend"></div>
@@ -260,46 +261,50 @@ segs(document.getElementById('skill-metric'), METRICS.map(m => [m[0], m[1]]), sk
 drawSkill();
 
 /* ---------- Events ---------- */
-const EV_MODELS = ["app", "gbm", "stofs", "persist"];
-let evIdx = D.events.length - 1;
+const EV_MODELS = ["app", "stofs", "ridge", "gbm", "persist"];
+let evIdx = D.events.length - 1, evView = 'surge';
 function fmtT(t) { const d = new Date(t.replace(' ', 'T') + 'Z'); return d.toLocaleString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) + ' UTC'; }
 function drawEvent() {
-  const ev = D.events[evIdx];
+  const ev = D.events[evIdx], total = evView === 'total';
   document.getElementById('ev-title').textContent = ev.name;
-  document.getElementById('ev-peak').textContent = `peak ${ev.peak_wl.toFixed(2)} m MLLW at ${fmtT(ev.peak)}`;
+  document.getElementById('ev-peak').textContent = `peak ${ev.peak_wl.toFixed(2)} m MLLW at ${fmtT(ev.peak)} · surge ${ev.peak_res >= 0 ? '+' : ''}${ev.peak_res.toFixed(2)} m`;
   document.getElementById('ev-note').textContent = ev.note;
   const t0 = new Date(ev.t0.replace(' ', 'T') + 'Z').getTime();
   const peakH = (new Date(ev.peak.replace(' ', 'T') + 'Z').getTime() - t0) / 3.6e6;
   const N = ev.obs.length, x = Array.from({ length: N }, (_, i) => i);
   const present = new Set(); ev.issues.forEach(e => Object.keys(e.models).forEach(m => present.add(m)));
-  const leg = [["Observed", css('--obs')], ["Tide table", col('tide')]];
+  const leg = [["Observed", css('--obs')]];
+  if (total) leg.push(["Tide table", col('tide')]);
   if (present.has('deep')) leg.push(["SurgeFormer median", col('deep')], ["80% / 95% interval", col('deep'), true]);
   EV_MODELS.filter(m => present.has(m)).forEach(m => leg.push([D.labels[m], col(m)]));
   legend(document.getElementById('ev-legend'), leg);
   const host = document.getElementById('ev-panels'); host.innerHTML = '';
-  const lo = Math.min(...ev.obs.filter(v => v != null)) - 0.1, hi = ev.peak_wl + 0.35;
+  const obs = total ? ev.obs : ev.res_obs;
+  const win = obs.slice(Math.max(0, Math.round(peakH) - 80), Math.round(peakH) + 30).filter(v => v != null);
+  const lo = Math.min(...win, total ? Infinity : -0.05) - 0.1, hi = (total ? ev.peak_wl : Math.max(...win)) + (total ? 0.35 : 0.25);
   ev.issues.forEach(e => {
     const card = document.createElement('div'); card.style.minWidth = '0';
     const head = document.createElement('div'); head.className = 'small-title'; head.textContent = `Issued ${e.offset} h before · ${e.issue ? fmtT(e.issue) : 'n/a'}`; card.appendChild(head);
     const ch = document.createElement('div'); ch.className = 'chart'; card.appendChild(ch); host.appendChild(card);
     const series = [], bands = [];
-    const shift = d => { const a = new Array(N).fill(null); d.values.forEach((v, k) => { const i = d.i0 + 1 + k; if (i >= 0 && i < N) a[i] = v; }); return a; };
+    const shift = (i0, vals) => { const a = new Array(N).fill(null); vals.forEach((v, k) => { const i = i0 + 1 + k; if (i >= 0 && i < N) a[i] = v + (total ? ev.tide[i] : 0); }); return a; };
     let i0 = null;
     if (e.models.deep) { const d = e.models.deep; i0 = d.i0;
-      bands.push({ lo: shift({ i0: d.i0, values: d.q025 }), hi: shift({ i0: d.i0, values: d.q975 }), color: col('deep'), opacity: 0.09 });
-      bands.push({ lo: shift({ i0: d.i0, values: d.q10 }), hi: shift({ i0: d.i0, values: d.q90 }), color: col('deep'), opacity: 0.18 });
-      (d.members || []).forEach((mm, k) => series.push({ label: `member ${k + 1}`, color: col('deep'), width: 1, opacity: 0.5, values: shift({ i0: d.i0, values: mm }), tip: false }));
+      bands.push({ lo: shift(d.i0, d.q025), hi: shift(d.i0, d.q975), color: col('deep'), opacity: 0.09 });
+      bands.push({ lo: shift(d.i0, d.q10), hi: shift(d.i0, d.q90), color: col('deep'), opacity: 0.18 });
+      (d.members || []).forEach((mm, k) => series.push({ label: `member ${k + 1}`, color: col('deep'), width: 1, opacity: 0.5, values: shift(d.i0, mm), tip: false }));
     }
-    series.push({ label: 'Tide table', color: col('tide'), width: 1.2, values: ev.tide });
-    EV_MODELS.forEach(m => { if (e.models[m]) { i0 = i0 ?? e.models[m].i0; series.push({ label: D.labels[m], color: col(m), width: 1.8, values: shift({ i0: e.models[m].i0, values: e.models[m].median }) }); } });
-    if (e.models.deep) series.push({ label: 'SurgeFormer', color: col('deep'), width: 2.5, values: shift({ i0: e.models.deep.i0, values: e.models.deep.median }) });
-    series.push({ label: 'Observed', color: css('--obs'), width: 2, values: ev.obs });
+    if (total) series.push({ label: 'Tide table', color: col('tide'), width: 1.2, values: ev.tide });
+    EV_MODELS.forEach(m => { if (e.models[m]) { i0 = i0 ?? e.models[m].i0; series.push({ label: D.labels[m], color: col(m), width: 1.8, values: shift(e.models[m].i0, e.models[m].median) }); } });
+    if (e.models.deep) series.push({ label: 'SurgeFormer', color: col('deep'), width: 2.5, values: shift(e.models.deep.i0, e.models.deep.median) });
+    series.push({ label: 'Observed', color: css('--obs'), width: 2, values: obs });
     const ticks = [-72, -48, -24, 0, 24].map(o => ({ v: peakH + o, label: o === 0 ? 'peak' : (o > 0 ? '+' : '') + o + 'h' }));
-    lineChart(ch, { x, series, bands, height: 250, xmin: peakH - 84, xmax: peakH + 36, ymin: lo, ymax: hi, xTicks: ticks, yFmt: v => v.toFixed(1), tipFmt: v => v.toFixed(2) + ' m',
-      vlines: i0 != null ? [{ x: i0, color: css('--muted') }] : [], tipTitle: v => fmtT(new Date(t0 + v * 3.6e6).toISOString().slice(0, 16).replace('T', ' ')), aria: `${ev.name} forecast issued ${e.offset} h before the peak` });
+    lineChart(ch, { x, series, bands, height: 290, xmin: peakH - 80, xmax: peakH + 30, ymin: lo, ymax: hi, xTicks: ticks, yFmt: v => v.toFixed(1), tipFmt: v => v.toFixed(2) + ' m',
+      hlines: total ? [] : [{ y: 0 }], vlines: i0 != null ? [{ x: i0, color: css('--muted') }] : [], tipTitle: v => fmtT(new Date(t0 + v * 3.6e6).toISOString().slice(0, 16).replace('T', ' ')), aria: `${ev.name} forecast issued ${e.offset} h before the peak` });
   });
 }
 segs(document.getElementById('ev-buttons'), D.events.map((e, i) => [String(i), e.name]), String(evIdx), k => { evIdx = +k; drawEvent(); });
+segs(document.getElementById('ev-view'), [['surge', 'Surge (residual)'], ['total', 'Total water level']], evView, k => { evView = k; drawEvent(); });
 drawEvent();
 try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => setTimeout(() => { drawSkill(); drawEvent(); drawDrivers(); }, 50)); } catch (e) {}
 new MutationObserver(() => { drawSkill(); drawEvent(); drawDrivers(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });

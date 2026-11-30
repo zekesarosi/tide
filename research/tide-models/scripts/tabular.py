@@ -72,6 +72,18 @@ class Context:
         for k in ("r7", "r30", "r90"):
             add(k, self.slow[k][t])
         add("d6", r3[t] - r3[t - 6]); add("d24", r3[t] - r3[t - 24])
+        # Periodic memory: the residual at the same hour of day, and at the same phase of the
+        # M2 tide (12.42 h), in the most recent past cycles. Captures sea-breeze / radiational
+        # (S1) signals and errors in the tide table's diurnal and semidiurnal phases.
+        L = jj + 1
+        for name, P in (("day", 24.0), ("m2", 12.4206)):
+            k1 = np.ceil(L / P)
+            vals = []
+            for extra in range(3):
+                lag = np.rint((k1 + extra) * P).astype(int)
+                vals.append(r[t + L - lag] - r3[t])
+            add(f"same_{name}", vals[0])
+            add(f"same_{name}_mean3", np.nanmean(np.column_stack(vals), 1))
         sf = STATIONS.index("9414290")
         add("sf_lp", self.lp[t, sf]); add("sf_lp_m24", self.lp[t - 24, sf])
         for k, code in enumerate(STATIONS):
@@ -117,7 +129,7 @@ def fit_gbm(ctx, fold, aug, lib, seed=0):
     fut_tr = future_met(ctx.df, ctx.met, tr)
     fut_va = future_met(ctx.df, ctx.met, va)
     if aug:
-        fut_tr = apply_error(fut_tr, lib[rng.integers(len(lib), size=len(tr))], rng.uniform(0.5, 1.5, (len(tr), 1, 1)))
+        fut_tr = apply_error(fut_tr, lib[rng.integers(len(lib), size=len(tr))], rng.uniform(0.5, 1.5, (len(tr), 1)))
         fut_va = apply_error(fut_va, lib[rng.integers(len(lib), size=len(va))], 1.0)
     Xtr, ytr, _, _ = ctx.rows(tr, fut_tr, sel_tr)
     Xva, yva, _, _ = ctx.rows(va, fut_va, sel_va)
@@ -157,7 +169,7 @@ def fit_ridge(ctx, fold, aug, lib, seed=0, chunk=4000):
         idx = tr[s:s + chunk]
         fut = future_met(ctx.df, ctx.met, idx)
         if aug:
-            fut = apply_error(fut, lib[rng.integers(len(lib), size=len(idx))], rng.uniform(0.5, 1.5, (len(idx), 1, 1)))
+            fut = apply_error(fut, lib[rng.integers(len(lib), size=len(idx))], rng.uniform(0.5, 1.5, (len(idx), 1)))
         X, y, ii, jj = ctx.rows(idx, fut)
         X = X.astype(np.float64)
         if mu is None:

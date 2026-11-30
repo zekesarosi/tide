@@ -64,49 +64,69 @@ def fig_lead_skill(lead_tables, key, models, fname, title):
     plt.close(fig)
 
 
-def fig_event(ev, fname, models=("app", "gbm", "persist", "stofs")):
-    issues = [e for e in ev["issues"] if "deep" in e["models"] or e["models"]]
+def fig_event(ev, fname, models=("app", "stofs", "ridge", "gbm", "persist")):
+    issues = [e for e in ev["issues"] if e["models"]]
     n = len(issues)
     if not n:
         return
-    fig, axes = plt.subplots(1, n, figsize=(4.0 * n, 3.6), sharey=True)
-    axes = np.atleast_1d(axes)
+    fig, axes = plt.subplots(2, n, figsize=(3.6 * n, 6.2), sharey="row", sharex="col", gridspec_kw={"height_ratios": [1.3, 1]})
+    axes = axes.reshape(2, n)
     t0 = pd.Timestamp(ev["t0"])
     obs = np.array([np.nan if v is None else v for v in ev["obs"]])
+    robs = np.array([np.nan if v is None else v for v in ev["res_obs"]])
     tide = np.array(ev["tide"])
     hrs = np.arange(len(obs))
     peak = (pd.Timestamp(ev["peak"]) - t0) / pd.Timedelta(hours=1)
-    for ax, e in zip(axes, issues):
-        for m in ("deep",):
-            if m in e["models"]:
-                d = e["models"][m]
-                xs = d["i0"] + np.arange(1, 169)
-                ax.fill_between(xs, d["q025"], d["q975"], color=COLORS[m], alpha=0.08, lw=0)
-                ax.fill_between(xs, d["q10"], d["q90"], color=COLORS[m], alpha=0.16, lw=0)
+    handles = {}
+    for col, e in enumerate(issues):
+        for row, total in ((0, True), (1, False)):
+            ax = axes[row, col]
+            add = (lambda d, xs: tide[xs]) if total else (lambda d, xs: 0)
+
+            def series(d, key):
+                xs = d["i0"] + 1 + np.arange(len(d[key]))
+                return xs, np.array(d[key]) + add(d, xs)
+            if "deep" in e["models"]:
+                d = e["models"]["deep"]
+                xs, a = series(d, "q025"); _, b = series(d, "q975")
+                ax.fill_between(xs, a, b, color=COLORS["deep"], alpha=0.10, lw=0)
+                xs, a = series(d, "q10"); _, b = series(d, "q90")
+                handles["80% / 95% interval"] = ax.fill_between(xs, a, b, color=COLORS["deep"], alpha=0.2, lw=0)
                 for mem in d.get("members", []):
-                    ax.plot(xs, mem, color=COLORS[m], lw=0.7, alpha=0.45)
-                ax.plot(xs, d["median"], color=COLORS[m], lw=2, label=LABELS[m])
+                    mm = np.array(mem) + add(d, xs)
+                    handles["ensemble members"], = ax.plot(xs, mm, color=COLORS["deep"], lw=0.7, alpha=0.5)
+                xs, a = series(d, "median")
+                handles[LABELS["deep"]], = ax.plot(xs, a, color=COLORS["deep"], lw=2.2)
                 ax.axvline(d["i0"], color="#898781", lw=1)
-        for m in models:
-            if m in e["models"]:
-                d = e["models"][m]
-                xs = d["i0"] + np.arange(1, 169)
-                ax.plot(xs, d["median"], color=COLORS[m], lw=1.5, label=LABELS[m])
-        ax.plot(hrs, tide, color="#898781", lw=1, label="Tide table")
-        ax.plot(hrs, obs, color="#0b0b0b", lw=1.6, label="Observed")
-        ax.set_xlim(peak - 84, peak + 36)
-        lo = np.nanmin(obs[int(peak) - 84:int(peak) + 36])
-        ax.set_ylim(lo - 0.15, ev["peak_wl"] + 0.45)
-        ax.set_title(f"issued {e['offset']} h before peak", fontsize=9)
-        ticks = [peak - 72, peak - 48, peak - 24, peak, peak + 24]
-        ax.set_xticks(ticks)
-        ax.set_xticklabels([(t0 + pd.Timedelta(hours=t)).strftime("%d %b\n%H:%M") for t in ticks], fontsize=7)
-        ax.grid(color="#e1e0d9", lw=0.8)
-        ax.spines[["top", "right"]].set_visible(False)
-    axes[0].set_ylabel("water level (m above MLLW)")
-    axes[0].legend(frameon=False, fontsize=7, loc="lower left")
-    fig.suptitle(f"{ev['name']}: San Francisco, peak {ev['peak_wl']:.2f} m at {ev['peak']} UTC", x=0.01, ha="left", fontsize=11)
-    fig.tight_layout()
+            for m in models:
+                if m in e["models"]:
+                    xs, a = series(e["models"][m], "median")
+                    handles[LABELS[m]], = ax.plot(xs, a, color=COLORS[m], lw=1.4)
+            if total:
+                handles["Tide table"], = ax.plot(hrs, tide, color="#898781", lw=1)
+                handles["Observed"], = ax.plot(hrs, obs, color="#0b0b0b", lw=1.6)
+            else:
+                ax.axhline(0, color="#898781", lw=1)
+                ax.plot(hrs, robs, color="#0b0b0b", lw=1.6)
+            ax.set_xlim(peak - 80, peak + 30)
+            ax.grid(color="#e1e0d9", lw=0.8)
+            ax.spines[["top", "right"]].set_visible(False)
+            if row == 0:
+                ax.set_title(f"issued {e['offset']} h before peak", fontsize=9)
+                lo = np.nanmin(obs[int(peak) - 80:int(peak) + 30])
+                ax.set_ylim(lo - 0.15, ev["peak_wl"] + 0.4)
+            else:
+                ticks = [peak - 72, peak - 48, peak - 24, peak, peak + 24]
+                ax.set_xticks(ticks)
+                ax.set_xticklabels([(t0 + pd.Timedelta(hours=t)).strftime("%d %b\n%H:%M") for t in ticks], fontsize=7)
+                w = robs[int(peak) - 80:int(peak) + 30]
+                ax.set_ylim(min(-0.1, np.nanmin(w) - 0.1), max(np.nanmax(w), ev["peak_res"]) + 0.25)
+    axes[0, 0].set_ylabel("total water level (m MLLW)")
+    axes[1, 0].set_ylabel("surge / residual (m)")
+    fig.legend(handles.values(), handles.keys(), loc="upper center", ncol=min(5, len(handles)), frameon=False, fontsize=8,
+               bbox_to_anchor=(0.5, 0.955))
+    fig.suptitle(f"{ev['name']}: San Francisco, peak {ev['peak_wl']:.2f} m MLLW at {ev['peak']} UTC", x=0.01, ha="left", fontsize=11)
+    fig.tight_layout(rect=(0, 0, 1, 0.91))
     fig.savefig(FIGURES / fname, dpi=120)
     plt.close(fig)
 

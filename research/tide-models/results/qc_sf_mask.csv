@@ -1,0 +1,33 @@
+start,end,hours,reason,detail
+1980-10-22 08:00,1980-10-22 09:00,2,spike,"SF residual -38 cm, neighbours -11 cm; SF residual -36 cm, neighbours -8 cm"
+1980-10-30 00:00,1980-10-30 23:00,24,clock offset,SF +20 min vs neighbours (R2 0.85)
+1982-04-17 00:00,1982-04-17 23:00,24,clock offset,SF +19 min vs neighbours (R2 0.61)
+1983-08-22 00:00,1983-08-22 23:00,24,clock offset,SF +16 min vs neighbours (R2 0.94)
+1983-10-06 00:00,1983-10-07 00:00,25,clock offset + spike,"SF +21 min vs neighbours (R2 0.74); SF residual +50 cm, neighbours +24 cm; SF residual +53 cm, neighbours +18 cm; SF residual +44 cm, neighbours +18 cm"
+1985-09-04 00:00,1985-09-06 23:00,72,clock offset + spike,"SF +43 min vs neighbours (R2 0.76); observed tide +1 h vs prediction (7 cm better); SF residual +25 cm, neighbours -1 cm; SF +51 min vs neighbours (R2 0.81); observed tide +1 h vs prediction (9 cm better); SF +98 min vs neighbours (R2 0.67); observed tide +2 h vs prediction (13 cm better); SF residual +44 cm, neighbours +4 cm; SF residual +63 cm, neighbours +1 cm; SF residual +74 cm, neighbours +2 cm; SF residual +68 cm, neighbours +1 cm; SF residual +56 cm, neighbours +1 cm"
+1987-01-25 18:00,1987-01-25 19:00,2,spike,"SF residual -29 cm, neighbours -1 cm; SF residual -32 cm, neighbours -3 cm"
+1987-05-19 22:00,1987-05-21 01:00,28,spike + clock offset,"SF residual -20 cm, neighbours +19 cm; SF residual -20 cm, neighbours +17 cm; observed tide +1 h vs prediction (18 cm better); SF +61 min vs neighbours (R2 0.93); SF residual -16 cm, neighbours +14 cm; SF residual +42 cm, neighbours +17 cm; SF residual +50 cm, neighbours +14 cm; SF residual +50 cm, neighbours +13 cm; SF residual +39 cm, neighbours +13 cm; SF residual -19 cm, neighbours +16 cm; SF residual -19 cm, neighbours +20 cm; SF residual -17 cm, neighbours +13 cm"
+1987-05-30 00:00,1987-06-02 23:00,96,clock offset + spike,"SF +56 min vs neighbours (R2 0.92); observed tide +1 h vs prediction (20 cm better); SF residual +34 cm, neighbours -4 cm; SF residual +36 cm, neighbours -4 cm; SF residual +30 cm, neighbours -3 cm; SF residual -36 cm, neighbours -8 cm; SF residual -39 cm, neighbours -8 cm; SF residual -37 cm, neighbours -4 cm; observed tide +1 h vs prediction (18 cm better); SF +54 min vs neighbours (R2 0.92); SF residual +21 cm, neighbours -5 cm; SF residual +29 cm, neighbours -5 cm; SF residual +31 cm, neighbours -5 cm; SF residual +25 cm, neighbours -5 cm; observed tide +1 h vs prediction (14 cm better); SF +48 min vs neighbours (R2 0.91); SF residual +19 cm, neighbours -8 cm; SF residual +24 cm, neighbours -5 cm; SF residual +26 cm, neighbours -3 cm; SF +44 min vs neighbours (R2 0.73); observed tide +1 h vs prediction (6 cm better); SF residual +27 cm, neighbours -3 cm; SF residual +33 cm, neighbours -4 cm; SF residual +28 cm, neighbours -2 cm"
+1988-09-02 00:00,1988-09-08 23:00,168,clock offset,SF +23 min vs neighbours (R2 0.89); SF +21 min vs neighbours (R2 0.81); SF +19 min vs neighbours (R2 0.83); SF +20 min vs neighbours (R2 0.77); SF +16 min vs neighbours (R2 0.81); SF +19 min vs neighbours (R2 0.74)
+1989-06-26 00:00,1989-06-26 23:00,24,clock offset,SF +16 min vs neighbours (R2 0.73)
+1989-07-26 00:00,1989-07-28 23:00,72,clock offset + spike,"SF +16 min vs neighbours (R2 0.88); observed tide +1 h vs prediction (12 cm better); SF residual +36 cm, neighbours -5 cm; SF residual +53 cm, neighbours -5 cm; SF residual +66 cm, neighbours -5 cm; SF residual +60 cm, neighbours -3 cm; SF residual +40 cm, neighbours -5 cm; SF +20 min vs neighbours (R2 0.85)"
+1989-08-01 00:00,1989-08-02 23:00,48,clock offset + spike,"SF +15 min vs neighbours (R2 0.89); SF +28 min vs neighbours (R2 0.66); SF residual +25 cm, neighbours -3 cm; SF residual +36 cm, neighbours -6 cm; SF residual +41 cm, neighbours -7 cm; SF residual +38 cm, neighbours -5 cm"
+1989-08-12 00:00,1989-08-12 23:00,24,clock offset,SF +27 min vs neighbours (R2 0.67)
+1990-07-19 00:00,1990-07-19 23:00,24,clock offset,SF +16 min vs neighbours (R2 0.81)
+1991-09-24 00:00,1991-09-24 23:00,24,clock offset,SF +15 min vs neighbours (R2 0.83)
+1992-07-25 00:00,1992-07-25 23:00,24,clock offset,SF +15 min vs neighbours (R2 0.84)
+1992-08-02 00:00,1992-08-02 23:00,24,clock offset + spike,"SF +17 min vs neighbours (R2 0.74); SF residual +22 cm, neighbours -3 cm"
+1992-08-10 00:00,1992-08-20 23:00,264,clock offset,SF +15 min vs neighbours (R2 0.92); SF +17 min vs neighbours (R2 0.92); SF +21 min vs neighbours (R2 0.91); SF +22 min vs neighbours (R2 0.92); SF +24 min vs neighbours (R2 0.94); SF +30 min vs neighbours (R2 0.94); SF +28 min vs neighbours (R2 0.92); SF +24 min vs neighbours (R2 0.96); SF +24 min vs neighbours (R2 0.93); SF +18 min vs neighbours (R2 0.97)
+1992-09-15 00:00,1992-09-16 23:00,48,clock offset,SF +24 min vs neighbours (R2 0.73); SF +22 min vs neighbours (R2 0.71)
+1993-03-09 00:00,1993-03-09 23:00,24,clock offset,SF +18 min vs neighbours (R2 0.91)
+1995-02-08 00:00,1995-02-08 23:00,24,clock offset,SF +15 min vs neighbours (R2 0.63)
+1995-08-25 00:00,1995-08-29 23:00,120,clock offset,SF +17 min vs neighbours (R2 0.97); SF +17 min vs neighbours (R2 0.95); SF +17 min vs neighbours (R2 0.93)
+1995-09-01 00:00,1995-09-05 23:00,120,clock offset,SF +16 min vs neighbours (R2 0.92); SF +16 min vs neighbours (R2 0.95); SF +19 min vs neighbours (R2 0.90); SF +17 min vs neighbours (R2 0.90); SF +16 min vs neighbours (R2 0.93)
+2000-05-01 02:00,2000-05-01 02:00,1,spike,"SF residual -38 cm, neighbours -10 cm"
+2002-07-02 00:00,2002-07-02 23:00,24,clock offset,SF +15 min vs neighbours (R2 0.87)
+2002-07-16 00:00,2002-07-17 23:00,48,clock offset,SF +15 min vs neighbours (R2 0.95); SF +16 min vs neighbours (R2 0.93)
+2002-07-29 00:00,2002-07-31 23:00,72,clock offset,SF +16 min vs neighbours (R2 0.92); SF +16 min vs neighbours (R2 0.91); SF +17 min vs neighbours (R2 0.96)
+2002-08-13 00:00,2002-08-13 23:00,24,clock offset,SF +15 min vs neighbours (R2 0.97)
+2002-08-25 00:00,2002-08-25 23:00,24,clock offset,SF +15 min vs neighbours (R2 0.97)
+2002-08-27 00:00,2002-08-29 23:00,72,clock offset,SF +15 min vs neighbours (R2 0.95); SF +16 min vs neighbours (R2 0.94)
+2012-09-20 01:00,2012-09-20 01:00,1,spike,"SF residual +46 cm, neighbours -3 cm"

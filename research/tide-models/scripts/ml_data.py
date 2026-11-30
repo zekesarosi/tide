@@ -46,9 +46,8 @@ def tide_channels(df) -> np.ndarray:
 
 def slow_channels(df) -> dict[str, np.ndarray]:
     r = target_series(df)
-    q = np.nan_to_num(df["sac_q"].to_numpy(np.float64)) + np.nan_to_num(df["sj_q"].to_numpy(np.float64)) \
-        if "sj_q" in df else np.nan_to_num(df["sac_q"].to_numpy(np.float64))
-    q = np.where(q > 0, q, np.nan)
+    # Delta inflow; NaN (not zero) when either river is missing, then held forward.
+    q = df["sac_q"].to_numpy(np.float64) + df["sj_q"].to_numpy(np.float64)
     logq = np.log(pd.Series(q).ffill().to_numpy())
     doy = df.index.dayofyear.values / 365.25 * 2 * np.pi
     return {

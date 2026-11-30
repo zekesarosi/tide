@@ -7,6 +7,8 @@ PY=.venv/bin/python
 $PY scripts/fetch_coops.py
 $PY scripts/fetch_met.py all
 $PY scripts/fetch_stofs.py
+$PY scripts/build_dataset.py --no-qc
+$PY scripts/qc_sf.py
 $PY scripts/build_dataset.py
 $PY scripts/drivers.py
 $PY scripts/baselines.py main early
@@ -15,7 +17,8 @@ $PY scripts/tabular.py main
 $PY scripts/tabular.py main --aug
 $PY scripts/tabular.py early
 $PY scripts/deep.py main --seeds 5
-$PY scripts/deep.py main --aug --seeds 5
+$PY scripts/deep.py main --v2 --seeds 5
+$PY scripts/deep.py main --aug --v2 --seeds 5
 $PY scripts/deep.py early --seeds 3
 $PY scripts/deep.py main --no-future-met --seeds 2
 $PY scripts/deep.py main --sf-only --seeds 2

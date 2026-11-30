@@ -108,6 +108,15 @@ def main():
     # Remote signal lagged 24 h (what a forecaster knows a day ahead).
     Sl = np.roll(S, 24, axis=0)
     b4, r2_lag, _ = ols(np.column_stack([p, tx, ty, Sl]), weather)
+    # Waves: does offshore wave height add anything beyond pressure and wind (wave set-up)?
+    waves = {}
+    if "sf_buoy_hs" in df:
+        hs = df["sf_buoy_hs"].to_numpy(np.float64)
+        hsl = lowpass(hs, 25) - lowpass(hs, 720)
+        bw, r2_wave, nw = ols(np.column_stack([p, tx, ty, hsl]), weather)
+        _, r2_base_w, _ = ols(np.column_stack([p, tx, ty])[~np.isnan(hsl)], weather[~np.isnan(hsl)])
+        waves = {"r2_without": r2_base_w, "r2_with_hs": r2_wave, "cm_per_m_hs": float(bw[4] * 100), "n_hours": int(nw)}
+    out["waves_46026"] = waves
     out["weather_band"] = {
         "ib_cm_per_hpa": float(b1[1] * 100), "r2_pressure": r2_ib, "r2_pressure_wind": r2_w,
         "r2_plus_south_gauges": r2_all, "r2_plus_south_gauges_24h_earlier": r2_lag, "n_hours": int(n),
@@ -140,7 +149,7 @@ def main():
     out["lag_correlation"] = lagc
 
     # Delta outflow.
-    q = df["sac_q"].to_numpy(np.float64) + np.nan_to_num(df["sj_q"].to_numpy(np.float64))
+    q = df["sac_q"].to_numpy(np.float64) + df["sj_q"].to_numpy(np.float64)
     flows = {}
     for code in (TARGET, "9415144", "9414863"):
         x = pd.Series(df[f"res_{code}"].to_numpy(np.float64), index=df.index).resample("D").mean()

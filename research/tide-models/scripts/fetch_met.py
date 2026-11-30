@@ -6,7 +6,8 @@
 * Archived GFS forecasts by lead day (Open-Meteo previous-runs API, 2024+), for a
   realistic-forcing test.
 * NDBC buoys (annual stdmet history files + recent months).
-* USGS daily discharge: Sacramento R. at Freeport (11447650), San Joaquin R. near Vernalis (11303500).
+* USGS daily discharge: Sacramento R. at Freeport (11447650; tidally filtered discharge after Sep 2015),
+  San Joaquin R. near Vernalis (11303500).
 * NOAA CPC Oceanic Nino Index.
 
     python scripts/fetch_met.py era5|gfs|ndbc|flow|oni|all
@@ -25,21 +26,24 @@ ERA5_URL = "https://archive-api.open-meteo.com/v1/archive"
 PREV_URL = "https://previous-runs-api.open-meteo.com/v1/forecast"
 
 
-def era5() -> None:
+def era5(points: list[str] | None = None) -> None:
     out = RAW / "era5"
     out.mkdir(parents=True, exist_ok=True)
     end = date.fromisoformat(END_DATE) - timedelta(days=6)  # ERA5 lags ~5 days
-    for name, (lat, lon) in ERA5_POINTS.items():
+    for name in points or ERA5_POINTS:
+        lat, lon = ERA5_POINTS[name]
         y = START_YEAR - 1  # one spin-up year for filters
         while y <= end.year:
             y2 = min(y + 3, end.year)
             f = out / f"{name}_{y}_{y2}.json"
-            if not f.exists():
+            if not f.exists() and not f.with_suffix(".lock").exists():
+                f.with_suffix(".lock").touch()
                 e = date(y2, 12, 31) if y2 < end.year else end
                 params = {"latitude": lat, "longitude": lon, "start_date": f"{y}-01-01", "end_date": e.isoformat(),
                           "hourly": ",".join(ERA5_VARS), "models": "era5", "wind_speed_unit": "ms", "timezone": "GMT"}
                 body = http_get(ERA5_URL, params, retries=8, backoff=30)
                 f.write_bytes(body)
+                f.with_suffix(".lock").unlink(missing_ok=True)
                 print("era5", name, y, y2, len(body), flush=True)
                 # ~4 years x 3 vars is ~300 weight; stay under 600/min and 5000/h.
                 time.sleep(75)
@@ -124,6 +128,10 @@ def flow() -> None:
                   "endDT": END_DATE, "siteStatus": "all"}
         f.write_bytes(http_get("https://waterservices.usgs.gov/nwis/dv/", params))
         print("usgs", site, "done", flush=True)
+    # Freeport's discharge record (00060) ends 2015-09-30; it continues as tidally filtered discharge (72137).
+    params = {"format": "json", "sites": "11447650", "parameterCd": "72137", "startDT": "2015-01-01",
+              "endDT": END_DATE, "siteStatus": "all"}
+    (out / "11447650_72137.json").write_bytes(http_get("https://waterservices.usgs.gov/nwis/dv/", params))
 
 
 def oni() -> None:
@@ -135,6 +143,9 @@ def oni() -> None:
 
 if __name__ == "__main__":
     what = sys.argv[1] if len(sys.argv) > 1 else "all"
+    if what == "era5" and len(sys.argv) > 2:  # a subset of points, e.g. to run two fetchers
+        era5(sys.argv[2:])
+        sys.exit()
     jobs = {"era5": era5, "gfs": gfs_previous_runs, "ndbc": ndbc, "flow": flow, "oni": oni}
     for k, fn in jobs.items():
         if what in (k, "all"):

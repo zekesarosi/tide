@@ -7,6 +7,8 @@ Columns
 * <buoy>_p, _u, _v, _hs, _tp: NDBC buoy pressure, wind, wave height and period.
 * sac_q, sj_q: daily river discharge (m3/s), stamped at the end of the day it describes.
 * oni: Oceanic Nino Index, stamped one month after the 3-month season ends (when it is published).
+
+SF hours listed in results/qc_sf_mask.csv (see qc_sf.py) are masked unless --no-qc is given.
 """
 from __future__ import annotations
 
@@ -168,23 +170,31 @@ def ndbc() -> pd.DataFrame:
     return pd.DataFrame(cols, index=INDEX)
 
 
+def _usgs_series(path):
+    ts = json.loads(path.read_text())["value"]["timeSeries"]
+    if not ts:
+        return pd.Series(dtype=float)
+    vals = ts[0]["values"][0]["value"]
+    s = pd.Series([float(v["value"]) for v in vals],
+                  index=pd.to_datetime([v["dateTime"][:10] for v in vals]).tz_localize("UTC"))
+    s[s < 0] = np.nan
+    return s[~s.index.duplicated()]
+
+
 def usgs() -> pd.DataFrame:
     cols = {}
     for site, name in (("11447650", "sac_q"), ("11303500", "sj_q")):
         f = RAW / "usgs" / f"{site}.json"
         if not f.exists():
             continue
-        ts = json.loads(f.read_text())["value"]["timeSeries"]
-        if not ts:
-            continue
-        vals = ts[0]["values"][0]["value"]
-        s = pd.Series([float(v["value"]) for v in vals],
-                      index=pd.to_datetime([v["dateTime"][:10] for v in vals]).tz_localize("UTC"))
-        s[s < 0] = np.nan
+        s = _usgs_series(f)
+        alt = RAW / "usgs" / f"{site}_72137.json"
+        if alt.exists():  # Freeport continues as tidally filtered discharge after Sep 2015
+            s = s.combine_first(_usgs_series(alt))
         s = s * 0.0283168  # cfs -> m3/s
         # Known at the end of the (local) day: stamp at next day 08:00 UTC.
         s.index = s.index + pd.Timedelta(hours=32)
-        cols[name] = s[~s.index.duplicated()].reindex(INDEX, method="ffill", limit=24 * 10)
+        cols[name] = s.reindex(INDEX, method="ffill", limit=24 * 10)
     return pd.DataFrame(cols, index=INDEX)
 
 
@@ -208,11 +218,30 @@ def oni() -> pd.DataFrame:
     return pd.DataFrame({"oni": s.reindex(INDEX, method="ffill")}, index=INDEX)
 
 
+def apply_qc(df: pd.DataFrame) -> pd.DataFrame:
+    """Mask SF hours listed by qc_sf.py (clock errors, spikes): level and residual become missing."""
+    from common import RESULTS
+    f = RESULTS / "qc_sf_mask.csv"
+    if not f.exists():
+        print("no QC mask yet (run qc_sf.py, then rebuild)")
+        return df
+    m = pd.read_csv(f)
+    bad = np.zeros(len(df), bool)
+    for a, b in zip(pd.to_datetime(m.start, utc=True), pd.to_datetime(m.end, utc=True)):
+        bad |= (df.index >= a) & (df.index <= b)
+    df.loc[bad, ["wl_9414290", "res_9414290"]] = np.nan
+    print(f"QC: masked {bad.sum()} SF hours in {len(m)} stretches")
+    return df
+
+
 def main():
+    import sys
     parts = [coops(c) for c in COOPS_STATIONS]
     parts += [era5(), gfs(), ndbc(), usgs(), oni()]
     df = pd.concat(parts, axis=1).astype("float32")
     df.index.name = "time"
+    if "--no-qc" not in sys.argv:
+        df = apply_qc(df)
     df.to_parquet(DATA / "hourly.parquet")
     cov = df.notna().mean()
     print(df.shape)

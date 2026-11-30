@@ -108,7 +108,7 @@ class Data:
             if aug:
                 B = len(idx)
                 li = torch.randint(len(self.lib), (B,), device=DEV, generator=gen)
-                sc = torch.rand((B, 1, 1), device=DEV, generator=gen) + 0.5
+                sc = torch.rand((B, 1), device=DEV, generator=gen) + 0.5
                 fut_raw = self.perturb(fut_raw, li, sc)
             metf = torch.nan_to_num((fut_raw - self.met_mu_t) / self.met_sd_t)
         if self.no_future_met:  # ablation: no weather forecast at all
@@ -122,8 +122,13 @@ class Data:
 class SurgeFormer(nn.Module):
     """Transformer over 3-hour patches: 24 past tokens + 56 future tokens."""
 
-    def __init__(self, cp, cf, cs, d=128, layers=4, heads=4, nq=len(QUANTILES), dropout=0.1, patch=3):
+    def __init__(self, cp, cf, cs, d=128, layers=4, heads=4, nq=len(QUANTILES), dropout=0.1, patch=3, skip=False):
         super().__init__()
+        # v2: linear skip from the last 24 h of the SF residual (past channel 0) to every lead.
+        self.skip = nn.Linear(24, H) if skip else None
+        if skip:
+            nn.init.zeros_(self.skip.weight)
+            nn.init.zeros_(self.skip.bias)
         self.patch = patch
         self.np_, self.nf = PAST // patch, H // patch
         self.past_in = nn.Linear(cp * patch, d)
@@ -146,6 +151,8 @@ class SurgeFormer(nn.Module):
         o = self.head(self.norm(x[:, self.np_:])).reshape(B, H, self.nq)
         # Monotone quantiles: median plus cumulative positive gaps either side.
         med = o[..., self.mid:self.mid + 1]
+        if self.skip is not None:
+            med = med + self.skip(past[:, -24:, 0])[..., None]
         up = torch.cumsum(F.softplus(o[..., self.mid + 1:]), -1)
         dn = torch.cumsum(F.softplus(o[..., :self.mid].flip(-1)), -1).flip(-1)
         return torch.cat([med - dn, med, med + up], -1)
@@ -154,20 +161,32 @@ class SurgeFormer(nn.Module):
 QT = torch.tensor(QUANTILES, dtype=torch.float32, device=DEV)
 
 
-def pinball(pred, y):
+def pinball(pred, y, lead_w=None):
     m = ~torch.isnan(y)
     yy = torch.nan_to_num(y)[..., None]
     e = yy - pred
     l = torch.maximum(QT * e, (QT - 1) * e).mean(-1)
+    if lead_w is not None:  # v2: normalise each lead by its typical error so short leads count
+        l = l * lead_w
     return (l * m).sum() / m.sum().clamp(min=1)
 
 
-def train_one(data, tr_idx, va_idx, seed, epochs, aug, bs=1024, lr=1e-3):
+def lead_weights(data, tr_idx):
+    """1 / (persistence RMSE by lead) on the training block, normalised to mean 1."""
+    r, r3 = data.r, data.r3
+    Y = r[tr_idx[:, None] + LEADS[None, :]] - r3[tr_idx][:, None]
+    s = np.sqrt(np.nanmean(Y ** 2, 0))
+    w = 1 / s
+    return torch.tensor((w / w.mean()).astype(np.float32), device=DEV)
+
+
+def train_one(data, tr_idx, va_idx, seed, epochs, aug, bs=1024, lr=1e-3, dropout=0.2, wd=0.05, static_drop=0.3, v2=False):
     torch.manual_seed(seed)
     gen = torch.Generator(device=DEV)
     gen.manual_seed(seed)
-    model = SurgeFormer(data.cp, data.cf, data.cs).to(DEV)
-    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.02)
+    model = SurgeFormer(data.cp, data.cf, data.cs, dropout=dropout, skip=v2).to(DEV)
+    lw = lead_weights(data, tr_idx) if v2 else None
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=wd)
     steps = epochs * math.ceil(len(tr_idx) / bs)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=steps, pct_start=0.1)
     tr = torch.tensor(tr_idx, device=DEV)
@@ -179,7 +198,10 @@ def train_one(data, tr_idx, va_idx, seed, epochs, aug, bs=1024, lr=1e-3):
         tot, nb = 0.0, 0
         for s in range(0, len(perm), bs):
             past, fut, st, y = data.batch(perm[s:s + bs], aug=aug, gen=gen)
-            loss = pinball(model(past, fut, st), y)
+            if static_drop > 0:  # hide the slow context sometimes, so the model can't key on "which year"
+                keep = (torch.rand((len(st), 1), device=DEV, generator=gen) > static_drop).float()
+                st = st * keep
+            loss = pinball(model(past, fut, st), y, lw)
             opt.zero_grad(set_to_none=True)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -231,10 +253,12 @@ def main():
     ap.add_argument("fold", nargs="?", default="main")
     ap.add_argument("--aug", action="store_true")
     ap.add_argument("--seeds", type=int, default=5)
-    ap.add_argument("--epochs", type=int, default=12)
+    ap.add_argument("--epochs", type=int, default=5)
     ap.add_argument("--step", type=int, default=2, help="training issue spacing (h)")
     ap.add_argument("--no-future-met", action="store_true", help="ablation: no weather after the issue time")
     ap.add_argument("--sf-only", action="store_true", help="ablation: no other tide gauges")
+    ap.add_argument("--predict-only", action="store_true", help="load saved weights instead of training")
+    ap.add_argument("--v2", action="store_true", help="lead-normalised loss + linear skip from recent SF residuals")
     a = ap.parse_args()
     fold = FOLDS[a.fold]
     tag = "deep_aug" if a.aug else "deep"
@@ -242,6 +266,8 @@ def main():
         tag += "_nowx"
     if a.sf_only:
         tag += "_sfonly"
+    if a.v2:
+        tag += "_v2"
     df = load()
     data = Data(df, fold, a.no_future_met, a.sf_only)
     if a.aug:
@@ -256,8 +282,12 @@ def main():
     print(f"{tag} {fold.name}: train {len(tr)} issues, val {len(va)}, test {len(te)}, gfs {len(gi)}; device {DEV}", flush=True)
     preds = {"perfect": [], "perfect_val": [], "gfs": []}
     for seed in range(a.seeds):
-        model = train_one(data, tr, va_fit, seed, a.epochs, a.aug)
-        torch.save(model.state_dict(), MODELS / f"{tag}_{fold.name}_s{seed}.pt")
+        if a.predict_only:
+            model = SurgeFormer(data.cp, data.cf, data.cs, dropout=0.2, skip=a.v2).to(DEV)
+            model.load_state_dict(torch.load(MODELS / f"{tag}_{fold.name}_s{seed}.pt", map_location=DEV))
+        else:
+            model = train_one(data, tr, va_fit, seed, a.epochs, a.aug, v2=a.v2)
+            torch.save(model.state_dict(), MODELS / f"{tag}_{fold.name}_s{seed}.pt")
         preds["perfect"].append(predict(model, data, te))
         preds["perfect_val"].append(predict(model, data, va))
         if gfs_fut is not None:

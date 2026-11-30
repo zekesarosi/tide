@@ -54,6 +54,9 @@ def main():
         ev["t0"] = str(df.index[lo])[:16]
         ev["obs"] = [None if np.isnan(v) else round(float(v), 3) for v in wl[lo:hi + 1]]
         ev["tide"] = [round(float(v), 3) for v in tide[lo:hi + 1]]
+        res = wl - tide
+        ev["res_obs"] = [None if np.isnan(v) else round(float(v), 3) for v in res[lo:hi + 1]]
+        ev["peak_res"] = float(res[p])
         for off in OFFSETS:
             target = p - off
             entry = {"offset": off, "models": {}}
@@ -67,14 +70,15 @@ def main():
                 q = z["q"][k]
                 total_q = q + tide[i + LEADS][:, None]
                 entry.setdefault("issue", str(df.index[i])[:16])
+                # Residual (surge) quantiles; the report adds the tide for the total-water-level view.
+                n_in = int(min(H, hi - i))
                 entry["models"][m] = {
                     "issue": str(df.index[i])[:16], "i0": i - lo,
-                    "median": total_q[:, Z[0.5]].round(3).tolist(),
-                    "q10": total_q[:, Z[0.1]].round(3).tolist(), "q90": total_q[:, Z[0.9]].round(3).tolist(),
-                    "q025": total_q[:, Z[0.025]].round(3).tolist(), "q975": total_q[:, Z[0.975]].round(3).tolist(),
+                    **{name: q[:n_in, Z[lev]].round(3).tolist() for name, lev in
+                       (("median", 0.5), ("q10", 0.1), ("q90", 0.9), ("q025", 0.025), ("q975", 0.975))},
                 }
                 if z["members"] is not None:
-                    entry["models"][m]["members"] = (z["members"][:, k] + tide[i + LEADS][None]).round(3).tolist()
+                    entry["models"][m]["members"] = z["members"][:, k, :n_in].round(3).tolist()
                 # Peak error: forecast total at the observed peak hour (the tide fixes timing).
                 L = p - i
                 if 1 <= L <= H:
