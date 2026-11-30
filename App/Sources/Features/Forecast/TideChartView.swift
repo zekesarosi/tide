@@ -984,16 +984,31 @@ private struct SelectionReadout: View {
         let obs = date <= forecast.issued ? forecast.observed.value(at: date, maxGap: 1_200) : nil
         let fc = forecast.total.value(at: date, maxGap: 1_200)
         let table = forecast.astronomical.value(at: date)
+        let level = obs ?? fc
+        // In the past, the surge that was measured then; ahead, the forecast's.
+        let surge = level.flatMap { l in table.map { l - $0 } }
+        let range = obs == nil ? forecast.totalLower.value(at: date, maxGap: 1_200).flatMap { lo in
+            forecast.totalUpper.value(at: date, maxGap: 1_200).map { (lo, $0) }
+        } : nil
         HStack(spacing: 10) {
             Text(Fmt.smartTime(date, in: tz)).fontWeight(.semibold)
             if let obs {
                 Text("Observed \(Fmt.length(obs, unit))").foregroundStyle(Theme.harbor)
             } else if let fc {
                 Text("Forecast \(Fmt.length(fc, unit))").foregroundStyle(Theme.swellText)
+                if let range {
+                    Text("\(Fmt.length(range.0, unit, digits: 1))–\(Fmt.length(range.1, unit, digits: 1))")
+                        .foregroundStyle(Theme.inkSecondary)
+                }
             }
-            if let table { Text("Table \(Fmt.length(table, unit))").foregroundStyle(Theme.inkSecondary) }
+            if let surge {
+                Text("\(Fmt.length(surge, unit, signed: true)) \(obs != nil ? "measured" : "surge")")
+                    .foregroundStyle(obs != nil ? Theme.harbor : Theme.inkSecondary)
+            }
         }
         .font(.caption.monospacedDigit())
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
         .accessibilityElement(children: .combine)
     }
 }
