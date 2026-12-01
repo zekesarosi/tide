@@ -24,8 +24,14 @@ from common import COOPS_STATIONS, DATA, END_DATE, ERA5_POINTS, NDBC_BUOYS, RAW,
 INDEX = pd.date_range(f"{START_YEAR - 1}-01-01", f"{END_DATE} 23:00", freq="h", tz="UTC")
 
 
+# The parse_* / *_frame functions are pure (text or JSON in, frame out) so the live
+# surge feed (surge_feed.py) builds its inputs exactly as the training data was built.
+
 def read_coops_csv(path, value_col):
-    text = path.read_text()
+    return parse_coops_csv(path.read_text(), value_col)
+
+
+def parse_coops_csv(text: str, value_col: str):
     if not text.strip():
         return None
     df = pd.read_csv(io.StringIO(text), skipinitialspace=True)
@@ -40,20 +46,15 @@ def coops(code: str) -> pd.DataFrame:
     d = RAW / "coops" / code
     if not d.exists():
         return pd.DataFrame(index=INDEX)
-    obs, pred = [], []
-    for f in sorted(d.glob("hourly_height_*.csv")):
-        s = read_coops_csv(f, "Water Level")
-        if s is not None:
-            obs.append(s)
-    for f in sorted(d.glob("predictions_*.csv")):
-        s = read_coops_csv(f, "Prediction")
-        if s is not None:
-            pred.append(s)
-    six = []
-    for f in sorted(d.glob("water_level_*.csv")):
-        s = read_coops_csv(f, "Water Level")
-        if s is not None:
-            six.append(s)
+
+    def read(pattern, col):
+        return [s for f in sorted(d.glob(pattern)) if (s := read_coops_csv(f, col)) is not None]
+    return coops_frame(code, read("hourly_height_*.csv", "Water Level"), read("water_level_*.csv", "Water Level"),
+                       read("predictions_*.csv", "Prediction"), INDEX)
+
+
+def coops_frame(code: str, obs: list, six: list, pred: list, index: pd.DatetimeIndex) -> pd.DataFrame:
+    """Hourly observed level (verified hourly heights, else 6-min data on the hour), NOAA prediction, residual."""
     o = pd.concat(obs) if obs else pd.Series(dtype=float)
     if six:
         s6 = pd.concat(six)
@@ -63,29 +64,38 @@ def coops(code: str) -> pd.DataFrame:
         h = s6.rolling("25min", center=True).mean()
         h = h[h.index.minute == 0]
         o = pd.concat([o, h[~h.index.isin(o.index)]]) if len(o) else h
-    o = o[~o.index.duplicated()].sort_index().reindex(INDEX)
+    o = o[~o.index.duplicated()].sort_index().reindex(index)
     p = pd.concat(pred) if pred else pd.Series(dtype=float)
-    p = p[~p.index.duplicated()].sort_index().reindex(INDEX)
+    p = p[~p.index.duplicated()].sort_index().reindex(index)
     return pd.DataFrame({f"wl_{code}": o, f"tide_{code}": p, f"res_{code}": o - p})
+
+
+def hourly_json_frame(hourlies: list[dict]) -> pd.DataFrame | None:
+    """Open-Meteo `hourly` blocks (one per request) -> one frame on their UTC times."""
+    parts = []
+    for h in hourlies:
+        df = pd.DataFrame(h)
+        df.index = pd.to_datetime(df.pop("time"), utc=True)
+        parts.append(df)
+    if not parts:
+        return None
+    df = pd.concat(parts).astype("float64")  # chunks before a model's archive starts are all null
+    return df[~df.index.duplicated()].sort_index()
+
+
+def met_point_frame(name: str, df: pd.DataFrame, index: pd.DatetimeIndex) -> dict:
+    """<name>_p, _u, _v from pressure_msl, wind_speed_10m, wind_direction_10m (wind from)."""
+    df = df.reindex(index)
+    spd, d = df["wind_speed_10m"], np.radians(df["wind_direction_10m"])
+    return {f"{name}_p": df["pressure_msl"], f"{name}_u": -spd * np.sin(d), f"{name}_v": -spd * np.cos(d)}
 
 
 def era5() -> pd.DataFrame:
     cols = {}
     for name in ERA5_POINTS:
-        parts = []
-        for f in sorted((RAW / "era5").glob(f"{name}_*.json")):
-            h = json.loads(f.read_text())["hourly"]
-            df = pd.DataFrame(h)
-            df.index = pd.to_datetime(df.pop("time"), utc=True)
-            parts.append(df)
-        if not parts:
-            continue
-        df = pd.concat(parts)
-        df = df[~df.index.duplicated()].sort_index().reindex(INDEX)
-        spd, d = df["wind_speed_10m"], np.radians(df["wind_direction_10m"])
-        cols[f"{name}_p"] = df["pressure_msl"]
-        cols[f"{name}_u"] = -spd * np.sin(d)
-        cols[f"{name}_v"] = -spd * np.cos(d)
+        df = hourly_json_frame([json.loads(f.read_text())["hourly"] for f in sorted((RAW / "era5").glob(f"{name}_*.json"))])
+        if df is not None:
+            cols.update(met_point_frame(name, df, INDEX))
     return pd.DataFrame(cols, index=INDEX)
 
 
@@ -97,16 +107,15 @@ def nwp() -> pd.DataFrame:
 
 
 def nwp_point(src: str, name: str) -> pd.DataFrame:
-    parts = []
-    for f in sorted((RAW / f"{src}_prev").glob(f"{name}_*.json")):
-        h = json.loads(f.read_text())["hourly"]
-        df = pd.DataFrame(h)
-        df.index = pd.to_datetime(df.pop("time"), utc=True)
-        parts.append(df)
-    if not parts:
+    df = hourly_json_frame([json.loads(f.read_text())["hourly"] for f in sorted((RAW / f"{src}_prev").glob(f"{name}_*.json"))])
+    if df is None:
         return pd.DataFrame(index=INDEX)
-    df = pd.concat(parts).astype("float64")  # chunks before a model's archive starts are all null
-    df = df[~df.index.duplicated()].sort_index().reindex(INDEX)
+    return pd.DataFrame(nwp_point_frame(src, name, df, INDEX), index=INDEX)
+
+
+def nwp_point_frame(src: str, name: str, df: pd.DataFrame, index: pd.DatetimeIndex) -> dict:
+    """<src>_<name>_<var>_d<k> from Open-Meteo previous-runs variables."""
+    df = df.reindex(index)
     out = {}
     for k in range(0, 8):
         suf = "" if k == 0 else f"_previous_day{k}"
@@ -117,7 +126,7 @@ def nwp_point(src: str, name: str) -> pd.DataFrame:
         out[f"{src}_{name}_p_d{k}"] = p
         out[f"{src}_{name}_u_d{k}"] = -spd * np.sin(r)
         out[f"{src}_{name}_v_d{k}"] = -spd * np.cos(r)
-    return pd.DataFrame(out, index=INDEX)
+    return out
 
 
 def parse_ndbc(text: str) -> pd.DataFrame | None:
@@ -174,7 +183,11 @@ def ndbc() -> pd.DataFrame:
 
 
 def _usgs_series(path):
-    ts = json.loads(path.read_text())["value"]["timeSeries"]
+    return usgs_json_series(json.loads(path.read_text()))
+
+
+def usgs_json_series(obj: dict) -> pd.Series:
+    ts = obj["value"]["timeSeries"]
     if not ts:
         return pd.Series(dtype=float)
     vals = ts[0]["values"][0]["value"]
@@ -194,11 +207,16 @@ def usgs() -> pd.DataFrame:
         alt = RAW / "usgs" / f"{site}_72137.json"
         if alt.exists():  # Freeport continues as tidally filtered discharge after Sep 2015
             s = s.combine_first(_usgs_series(alt))
-        s = s * 0.0283168  # cfs -> m3/s
-        # Known at the end of the (local) day: stamp at next day 08:00 UTC.
-        s.index = s.index + pd.Timedelta(hours=32)
-        cols[name] = s.reindex(INDEX, method="ffill", limit=24 * 10)
+        cols[name] = flow_hourly(s, INDEX)
     return pd.DataFrame(cols, index=INDEX)
+
+
+def flow_hourly(s: pd.Series, index: pd.DatetimeIndex) -> pd.Series:
+    """Daily discharge (cfs) -> m3/s on the hourly index, as known at the time."""
+    s = s * 0.0283168  # cfs -> m3/s
+    # Known at the end of the (local) day: stamp at next day 08:00 UTC.
+    s.index = s.index + pd.Timedelta(hours=32)
+    return s.reindex(index, method="ffill", limit=24 * 10)
 
 
 SEASON_END = {"DJF": 2, "JFM": 3, "FMA": 4, "MAM": 5, "AMJ": 6, "MJJ": 7, "JJA": 8, "JAS": 9, "ASO": 10, "SON": 11, "OND": 12, "NDJ": 1}
@@ -208,8 +226,13 @@ def oni() -> pd.DataFrame:
     f = RAW / "climate" / "oni.txt"
     if not f.exists():
         return pd.DataFrame(index=INDEX)
+    return pd.DataFrame({"oni": oni_hourly(f.read_text(), INDEX)}, index=INDEX)
+
+
+def oni_hourly(text: str, index: pd.DatetimeIndex) -> pd.Series:
+    """CPC ONI table -> hourly series stamped when each value is published."""
     rows = []
-    for line in f.read_text().splitlines()[1:]:
+    for line in text.splitlines()[1:]:
         p = line.split()
         if len(p) == 4 and p[0] in SEASON_END:
             m = SEASON_END[p[0]]
@@ -218,7 +241,7 @@ def oni() -> pd.DataFrame:
             pub = pd.Timestamp(year=y, month=m, day=1, tz="UTC") + pd.DateOffset(months=1, days=9)
             rows.append((pub, float(p[3])))
     s = pd.Series([v for _, v in rows], index=[t for t, _ in rows]).sort_index()
-    return pd.DataFrame({"oni": s.reindex(INDEX, method="ffill")}, index=INDEX)
+    return s.reindex(index, method="ffill")
 
 
 def apply_qc(df: pd.DataFrame) -> pd.DataFrame:

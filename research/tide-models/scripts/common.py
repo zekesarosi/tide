@@ -60,6 +60,10 @@ ERA5_POINTS = {
     "north": (41.75, -124.75),     # Crescent City offshore
 }
 ERA5_VARS = ["pressure_msl", "wind_speed_10m", "wind_direction_10m"]
+# Open-Meteo grid cell for each point (cell_selection): the nearest sea cell, except the Bay
+# point, whose ERA5 cell (37.75, -122.25) is land in ERA5's mask (the Bay is narrower than the
+# grid); its nearest sea cell would be the open ocean west of the city.
+POINT_CELLS = {**{name: "sea" for name in ERA5_POINTS}, "bay": "land"}
 
 NDBC_BUOYS = {"46026": "sf_buoy", "46012": "half_moon_bay", "46013": "bodega", "46042": "monterey_buoy"}
 

@@ -13,7 +13,6 @@ import os
 import sys
 import time
 
-import lightgbm as lgb
 import numpy as np
 
 from common import MODELS
@@ -125,6 +124,8 @@ def train_issue_sample(df, fold, step=3):
 
 
 def fit_gbm(ctx, fold, aug, lib, seed=0):
+    import lightgbm as lgb  # here, so the feature code (Context) imports without LightGBM
+
     rng = np.random.default_rng(seed)
     tr = train_issue_sample(ctx.df, fold, 3)
     va = issue_times(ctx.df, *fold.val, step=12)

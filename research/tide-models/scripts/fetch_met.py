@@ -6,9 +6,9 @@
 * Archived NWP forecasts by lead day (Open-Meteo previous-runs API, 2024+), for a
   realistic-forcing test: GFS (gfs_global), ECMWF IFS 0.25 deg (ecmwf_ifs025, from ~Mar 2024)
   and ECMWF AIFS (ecmwf_aifs025_single, from ~Mar 2025).
-* Every Open-Meteo request asks for the nearest *sea* grid cell (cell_selection=sea): the
-  default picks a land cell, which put the Golden Gate point in Marin (GFS) or at
-  Point Reyes (ERA5).
+* Open-Meteo requests ask for the nearest *sea* grid cell (common.POINT_CELLS; the Bay point
+  keeps its land cell): the default picks a land cell, which put the Golden Gate point in
+  Marin (GFS) or at Point Reyes (ERA5).
 * NDBC buoys (annual stdmet history files + recent months).
 * USGS daily discharge: Sacramento R. at Freeport (11447650; tidally filtered discharge after Sep 2015),
   San Joaquin R. near Vernalis (11303500).
@@ -24,7 +24,7 @@ import sys
 import time
 from datetime import date, timedelta
 
-from common import END_DATE, ERA5_POINTS, ERA5_VARS, NDBC_BUOYS, RAW, START_YEAR, http_get
+from common import END_DATE, ERA5_POINTS, ERA5_VARS, NDBC_BUOYS, POINT_CELLS, RAW, START_YEAR, http_get
 
 ERA5_URL = "https://archive-api.open-meteo.com/v1/archive"
 PREV_URL = "https://previous-runs-api.open-meteo.com/v1/forecast"
@@ -45,7 +45,7 @@ def era5(points: list[str] | None = None) -> None:
                 e = date(y2, 12, 31) if y2 < end.year else end
                 params = {"latitude": lat, "longitude": lon, "start_date": f"{y}-01-01", "end_date": e.isoformat(),
                           "hourly": ",".join(ERA5_VARS), "models": "era5", "wind_speed_unit": "ms", "timezone": "GMT",
-                          "cell_selection": "sea"}
+                          "cell_selection": POINT_CELLS[name]}
                 body = http_get(ERA5_URL, params, retries=8, backoff=30)
                 f.write_bytes(body)
                 f.with_suffix(".lock").unlink(missing_ok=True)
@@ -86,7 +86,7 @@ def _prev_point(tag: str, name: str, lat: float, lon: float) -> None:
         if not f.exists() or d2 >= end - timedelta(days=1):
             params = {"latitude": lat, "longitude": lon, "start_date": d.isoformat(), "end_date": d2.isoformat(),
                       "hourly": ",".join(hourly), "models": NWP_MODELS[tag], "wind_speed_unit": "ms", "timezone": "GMT",
-                      "cell_selection": "sea"}
+                      "cell_selection": POINT_CELLS[name]}
             f.write_bytes(http_get(PREV_URL, params, retries=8, backoff=30))
             print(tag, name, d, flush=True)
             time.sleep(8)
