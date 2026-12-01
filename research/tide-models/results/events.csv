@@ -57,7 +57,7 @@ Dec 1983 storm,persist,12,12,2.656,2.106,-55.0,-55.0,False,13.0
 Dec 1983 storm,tide,12,12,2.656,2.017,-63.9,-63.9,False,27.8
 Jan 2023 atmospheric rivers,deep,72,72,2.345,2.262,-8.3,-8.3,False,13.6
 Jan 2023 atmospheric rivers,gbm,72,72,2.345,2.219,-12.6,-12.6,False,11.3
-Jan 2023 atmospheric rivers,gbm_aug,72,72,2.345,2.183,-16.2,-16.2,False,16.4
+Jan 2023 atmospheric rivers,gbm_aug,72,72,2.345,2.174,-17.1,-17.1,False,14.7
 Jan 2023 atmospheric rivers,ridge,72,72,2.345,2.201,-14.4,-14.4,False,9.3
 Jan 2023 atmospheric rivers,app,72,72,2.345,2.196,-14.9,-14.9,False,17.1
 Jan 2023 atmospheric rivers,damped,72,72,2.345,2.001,-34.4,-34.4,False,19.2
@@ -66,7 +66,7 @@ Jan 2023 atmospheric rivers,tide,72,72,2.345,1.897,-44.8,-44.8,False,28.1
 Jan 2023 atmospheric rivers,stofs,72,78,2.345,2.083,-26.2,-26.2,False,15.0
 Jan 2023 atmospheric rivers,deep,48,48,2.345,2.247,-9.8,-9.8,False,13.2
 Jan 2023 atmospheric rivers,gbm,48,48,2.345,2.257,-8.8,-8.8,False,12.7
-Jan 2023 atmospheric rivers,gbm_aug,48,48,2.345,2.227,-11.8,-11.8,False,16.7
+Jan 2023 atmospheric rivers,gbm_aug,48,48,2.345,2.23,-11.5,-11.5,False,14.4
 Jan 2023 atmospheric rivers,ridge,48,48,2.345,2.247,-9.8,-9.8,False,8.1
 Jan 2023 atmospheric rivers,app,48,48,2.345,2.234,-11.1,-11.1,False,11.5
 Jan 2023 atmospheric rivers,damped,48,48,2.345,2.018,-32.7,-32.7,False,17.6
@@ -75,7 +75,7 @@ Jan 2023 atmospheric rivers,tide,48,48,2.345,1.897,-44.8,-44.8,False,28.1
 Jan 2023 atmospheric rivers,stofs,48,54,2.345,2.121,-22.4,-22.4,False,14.2
 Jan 2023 atmospheric rivers,deep,24,24,2.345,2.235,-11.0,-11.0,False,11.8
 Jan 2023 atmospheric rivers,gbm,24,24,2.345,2.261,-8.4,-8.4,False,10.2
-Jan 2023 atmospheric rivers,gbm_aug,24,24,2.345,2.233,-11.2,-11.2,False,13.1
+Jan 2023 atmospheric rivers,gbm_aug,24,24,2.345,2.235,-11.0,-11.0,False,11.9
 Jan 2023 atmospheric rivers,ridge,24,24,2.345,2.249,-9.6,-9.6,False,6.3
 Jan 2023 atmospheric rivers,app,24,24,2.345,2.235,-11.0,-11.0,False,8.6
 Jan 2023 atmospheric rivers,damped,24,24,2.345,2.12,-22.5,-22.5,False,13.7
@@ -84,7 +84,7 @@ Jan 2023 atmospheric rivers,tide,24,24,2.345,1.897,-44.8,-44.8,False,28.1
 Jan 2023 atmospheric rivers,stofs,24,30,2.345,2.12,-22.5,-22.5,False,13.4
 Jan 2023 atmospheric rivers,deep,12,12,2.345,2.222,-12.3,-12.3,False,14.2
 Jan 2023 atmospheric rivers,gbm,12,12,2.345,2.263,-8.2,-8.2,True,20.8
-Jan 2023 atmospheric rivers,gbm_aug,12,12,2.345,2.249,-9.6,-9.6,True,18.7
+Jan 2023 atmospheric rivers,gbm_aug,12,12,2.345,2.26,-8.5,-8.5,False,18.4
 Jan 2023 atmospheric rivers,ridge,12,12,2.345,2.257,-8.8,-8.8,False,6.7
 Jan 2023 atmospheric rivers,app,12,12,2.345,2.241,-10.4,-10.4,False,7.8
 Jan 2023 atmospheric rivers,damped,12,12,2.345,2.296,-4.9,-4.9,True,12.2
@@ -93,7 +93,7 @@ Jan 2023 atmospheric rivers,tide,12,12,2.345,1.897,-44.8,-44.8,False,28.1
 Jan 2023 atmospheric rivers,stofs,12,12,2.345,2.145,-20.0,-20.0,False,12.7
 Dec 2024 king tide storm,deep,72,72,2.466,2.399,-6.7,-6.7,True,13.6
 Dec 2024 king tide storm,gbm,72,72,2.466,2.421,-4.5,-1.8,False,9.1
-Dec 2024 king tide storm,gbm_aug,72,72,2.466,2.331,-13.5,-12.7,False,18.5
+Dec 2024 king tide storm,gbm_aug,72,72,2.466,2.338,-12.8,-12.3,False,18.7
 Dec 2024 king tide storm,ridge,72,72,2.466,2.406,-6.0,-6.0,False,9.3
 Dec 2024 king tide storm,app,72,72,2.466,2.146,-32.0,-32.0,False,11.2
 Dec 2024 king tide storm,damped,72,72,2.466,2.152,-31.4,-31.4,False,19.2
@@ -102,7 +102,7 @@ Dec 2024 king tide storm,tide,72,72,2.466,2.14,-32.6,-32.6,False,28.1
 Dec 2024 king tide storm,stofs,72,78,2.466,2.304,-16.2,-16.2,False,15.0
 Dec 2024 king tide storm,deep,48,48,2.466,2.439,-2.7,-2.7,True,13.0
 Dec 2024 king tide storm,gbm,48,48,2.466,2.435,-3.1,-0.3,True,8.1
-Dec 2024 king tide storm,gbm_aug,48,48,2.466,2.363,-10.3,-8.1,False,18.0
+Dec 2024 king tide storm,gbm_aug,48,48,2.466,2.378,-8.8,-7.7,False,17.9
 Dec 2024 king tide storm,ridge,48,48,2.466,2.424,-4.2,-4.2,False,8.1
 Dec 2024 king tide storm,app,48,48,2.466,2.235,-23.1,-23.0,False,11.0
 Dec 2024 king tide storm,damped,48,48,2.466,2.24,-22.6,-22.6,False,17.6
@@ -111,7 +111,7 @@ Dec 2024 king tide storm,tide,48,48,2.466,2.14,-32.6,-32.6,False,28.1
 Dec 2024 king tide storm,stofs,48,54,2.466,2.294,-17.2,-17.2,False,14.2
 Dec 2024 king tide storm,deep,24,24,2.466,2.42,-4.6,-4.6,True,12.7
 Dec 2024 king tide storm,gbm,24,24,2.466,2.436,-3.0,0.4,True,8.7
-Dec 2024 king tide storm,gbm_aug,24,24,2.466,2.382,-8.4,-8.0,True,18.3
+Dec 2024 king tide storm,gbm_aug,24,24,2.466,2.385,-8.1,-8.1,True,17.6
 Dec 2024 king tide storm,ridge,24,24,2.466,2.442,-2.4,-2.4,True,6.3
 Dec 2024 king tide storm,app,24,24,2.466,2.268,-19.8,-19.8,False,10.6
 Dec 2024 king tide storm,damped,24,24,2.466,2.207,-25.9,-25.9,False,13.7
@@ -120,7 +120,7 @@ Dec 2024 king tide storm,tide,24,24,2.466,2.14,-32.6,-32.6,False,28.1
 Dec 2024 king tide storm,stofs,24,30,2.466,2.419,-4.7,-4.7,True,13.4
 Dec 2024 king tide storm,deep,12,12,2.466,2.422,-4.4,-4.4,True,12.4
 Dec 2024 king tide storm,gbm,12,12,2.466,2.38,-8.6,-3.7,False,6.3
-Dec 2024 king tide storm,gbm_aug,12,12,2.466,2.367,-9.9,-9.3,False,12.9
+Dec 2024 king tide storm,gbm_aug,12,12,2.466,2.368,-9.8,-9.2,False,13.6
 Dec 2024 king tide storm,ridge,12,12,2.466,2.431,-3.5,-3.5,False,6.7
 Dec 2024 king tide storm,app,12,12,2.466,2.261,-20.5,-20.5,False,11.1
 Dec 2024 king tide storm,damped,12,12,2.466,2.237,-22.9,-22.9,False,12.2
@@ -129,7 +129,7 @@ Dec 2024 king tide storm,tide,12,12,2.466,2.14,-32.6,-32.6,False,28.1
 Dec 2024 king tide storm,stofs,12,12,2.466,2.305,-16.1,-14.0,False,12.7
 Jan 2026 king tide,deep,72,72,2.532,2.462,-7.0,-7.0,False,10.0
 Jan 2026 king tide,gbm,72,72,2.532,2.544,1.2,1.2,True,12.9
-Jan 2026 king tide,gbm_aug,72,72,2.532,2.49,-4.2,-4.2,True,14.6
+Jan 2026 king tide,gbm_aug,72,72,2.532,2.504,-2.8,-2.8,True,17.0
 Jan 2026 king tide,ridge,72,72,2.532,2.464,-6.8,-6.8,False,9.3
 Jan 2026 king tide,app,72,72,2.532,2.38,-15.2,-15.2,False,19.5
 Jan 2026 king tide,damped,72,72,2.532,2.264,-26.8,-26.8,False,19.2
@@ -138,7 +138,7 @@ Jan 2026 king tide,tide,72,72,2.532,2.153,-37.9,-37.9,False,28.1
 Jan 2026 king tide,stofs,72,78,2.532,2.373,-15.9,-15.0,False,15.0
 Jan 2026 king tide,deep,48,48,2.532,2.465,-6.7,-6.7,False,9.6
 Jan 2026 king tide,gbm,48,48,2.532,2.535,0.3,0.3,True,10.8
-Jan 2026 king tide,gbm_aug,48,48,2.532,2.468,-6.4,-6.4,True,15.0
+Jan 2026 king tide,gbm_aug,48,48,2.532,2.481,-5.1,-5.1,True,15.9
 Jan 2026 king tide,ridge,48,48,2.532,2.488,-4.4,-4.4,False,8.1
 Jan 2026 king tide,app,48,48,2.532,2.438,-9.4,-9.4,False,12.9
 Jan 2026 king tide,damped,48,48,2.532,2.342,-19.0,-19.0,False,17.6
@@ -147,7 +147,7 @@ Jan 2026 king tide,tide,48,48,2.532,2.153,-37.9,-37.9,False,28.1
 Jan 2026 king tide,stofs,48,54,2.532,2.421,-11.1,-9.6,False,14.2
 Jan 2026 king tide,deep,24,24,2.532,2.459,-7.3,-7.3,False,9.3
 Jan 2026 king tide,gbm,24,24,2.532,2.537,0.5,0.5,True,10.8
-Jan 2026 king tide,gbm_aug,24,24,2.532,2.485,-4.7,-4.5,True,12.4
+Jan 2026 king tide,gbm_aug,24,24,2.532,2.498,-3.4,-2.5,True,14.6
 Jan 2026 king tide,ridge,24,24,2.532,2.494,-3.8,-3.8,False,6.3
 Jan 2026 king tide,app,24,24,2.532,2.425,-10.7,-10.7,False,7.5
 Jan 2026 king tide,damped,24,24,2.532,2.363,-16.9,-16.9,False,13.7
@@ -156,7 +156,7 @@ Jan 2026 king tide,tide,24,24,2.532,2.153,-37.9,-37.9,False,28.1
 Jan 2026 king tide,stofs,24,30,2.532,2.388,-14.4,-13.7,False,13.4
 Jan 2026 king tide,deep,12,12,2.532,2.449,-8.3,-8.3,False,9.4
 Jan 2026 king tide,gbm,12,12,2.532,2.501,-3.1,-3.1,False,7.9
-Jan 2026 king tide,gbm_aug,12,12,2.532,2.469,-6.3,-6.3,False,11.0
+Jan 2026 king tide,gbm_aug,12,12,2.532,2.486,-4.6,-4.4,True,12.2
 Jan 2026 king tide,ridge,12,12,2.532,2.477,-5.5,-4.9,False,6.7
 Jan 2026 king tide,app,12,12,2.532,2.432,-10.0,-10.0,False,5.6
 Jan 2026 king tide,damped,12,12,2.532,2.392,-14.0,-14.0,False,12.2
@@ -165,7 +165,7 @@ Jan 2026 king tide,tide,12,12,2.532,2.153,-37.9,-37.9,False,28.1
 Jan 2026 king tide,stofs,12,12,2.532,2.429,-10.3,-10.1,False,12.7
 Nov 2026 El Nino storm,deep,72,74,2.31,2.176,-13.4,-8.5,False,11.5
 Nov 2026 El Nino storm,gbm,72,74,2.31,2.202,-10.8,-8.2,False,15.4
-Nov 2026 El Nino storm,gbm_aug,72,74,2.31,2.168,-14.2,-10.1,False,21.3
+Nov 2026 El Nino storm,gbm_aug,72,74,2.31,2.166,-14.4,-11.0,False,23.2
 Nov 2026 El Nino storm,ridge,72,74,2.31,2.221,-8.9,-5.6,False,9.5
 Nov 2026 El Nino storm,app,72,74,2.31,2.074,-23.6,-20.6,False,12.4
 Nov 2026 El Nino storm,damped,72,74,2.31,1.941,-36.9,-33.5,False,19.3
@@ -173,7 +173,7 @@ Nov 2026 El Nino storm,persist,72,74,2.31,1.911,-39.9,-36.6,False,22.4
 Nov 2026 El Nino storm,tide,72,74,2.31,1.639,-67.1,-63.8,False,28.2
 Nov 2026 El Nino storm,deep,48,50,2.31,2.205,-10.5,-5.7,False,11.1
 Nov 2026 El Nino storm,gbm,48,50,2.31,2.23,-8.0,-5.4,False,13.9
-Nov 2026 El Nino storm,gbm_aug,48,50,2.31,2.198,-11.2,-8.6,True,21.8
+Nov 2026 El Nino storm,gbm_aug,48,50,2.31,2.226,-8.4,-5.2,True,23.1
 Nov 2026 El Nino storm,ridge,48,50,2.31,2.251,-5.9,-3.5,False,8.6
 Nov 2026 El Nino storm,app,48,50,2.31,2.122,-18.8,-16.1,False,9.9
 Nov 2026 El Nino storm,damped,48,50,2.31,1.962,-34.8,-31.4,False,18.1
@@ -181,7 +181,7 @@ Nov 2026 El Nino storm,persist,48,50,2.31,1.958,-35.2,-31.9,False,20.5
 Nov 2026 El Nino storm,tide,48,50,2.31,1.639,-67.1,-63.8,False,28.2
 Nov 2026 El Nino storm,deep,24,26,2.31,2.211,-9.9,-5.1,False,9.6
 Nov 2026 El Nino storm,gbm,24,26,2.31,2.229,-8.1,-4.4,False,9.3
-Nov 2026 El Nino storm,gbm_aug,24,26,2.31,2.202,-10.8,-8.3,True,19.2
+Nov 2026 El Nino storm,gbm_aug,24,26,2.31,2.209,-10.1,-7.5,True,20.8
 Nov 2026 El Nino storm,ridge,24,26,2.31,2.267,-4.3,-2.1,False,7.6
 Nov 2026 El Nino storm,app,24,26,2.31,2.179,-13.1,-10.7,False,8.8
 Nov 2026 El Nino storm,damped,24,26,2.31,2.037,-27.3,-24.5,False,15.4
@@ -189,7 +189,7 @@ Nov 2026 El Nino storm,persist,24,26,2.31,2.063,-24.7,-21.4,False,16.5
 Nov 2026 El Nino storm,tide,24,26,2.31,1.639,-67.1,-63.8,False,28.2
 Nov 2026 El Nino storm,deep,12,14,2.31,2.222,-8.8,-4.0,False,9.6
 Nov 2026 El Nino storm,gbm,12,14,2.31,2.232,-7.8,-3.5,False,10.1
-Nov 2026 El Nino storm,gbm_aug,12,14,2.31,2.246,-6.4,-3.6,True,15.8
+Nov 2026 El Nino storm,gbm_aug,12,14,2.31,2.243,-6.7,-4.0,True,16.9
 Nov 2026 El Nino storm,ridge,12,14,2.31,2.282,-2.8,3.0,True,6.6
 Nov 2026 El Nino storm,app,12,14,2.31,2.307,-0.3,2.6,True,7.5
 Nov 2026 El Nino storm,damped,12,14,2.31,2.119,-19.1,-16.3,False,13.7

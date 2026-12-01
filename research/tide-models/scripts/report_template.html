@@ -11,6 +11,8 @@
   --grid: #e1e2de; --axis: #c3c4bd; --rule: #dfe2e3; --accent: #1c5cab; --wash: #eaf1fa;
   --m-deep: #2a78d6; --m-gbm: #eb6834; --m-app: #1baf7a; --m-persist: #eda100; --m-ridge: #e87ba4;
   --m-stofs: #008300; --m-damped: #6250d6; --m-deep_aug: #e34948; --m-tide: #898781; --obs: #0b0b0b;
+  --m-blend: #0b0b0b; --m-blend_db: var(--m-blend); --m-ridge_db: var(--m-ridge); --m-gbm_db: var(--m-gbm);
+  --m-deep_v2: var(--m-deep); --m-deep_v2_db: var(--m-deep); --m-deep_aug_v2: var(--m-deep_aug); --m-deep_aug_v2_db: var(--m-deep_aug);
   --f-display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
   --f-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --f-data: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
@@ -19,7 +21,7 @@
   --bg: #111314; --surface: #1a1b1b; --ink: #eff0ec; --ink-2: #c1c3bb; --muted: #8b8e8a;
   --grid: #2c2d2b; --axis: #3a3b38; --rule: #2c2e2f; --accent: #6da7ec; --wash: #1a2533;
   --m-deep: #3987e5; --m-gbm: #d95926; --m-app: #199e70; --m-persist: #c98500; --m-ridge: #d55181;
-  --m-stofs: #0ca30c; --m-damped: #9085e9; --m-deep_aug: #e66767; --m-tide: #898781; --obs: #eff0ec; color-scheme: dark; } }
+  --m-stofs: #0ca30c; --m-damped: #9085e9; --m-deep_aug: #e66767; --m-tide: #898781; --obs: #eff0ec; --m-blend: #eff0ec; color-scheme: dark; } }
 :root[data-theme="dark"] {
   --bg: #111314; --surface: #1a1b1b; --ink: #eff0ec; --ink-2: #c1c3bb; --muted: #8b8e8a;
   --grid: #2c2d2b; --axis: #3a3b38; --rule: #2c2e2f; --accent: #6da7ec; --wash: #1a2533;
@@ -104,11 +106,14 @@ code { font: 13px var(--f-data); background: var(--wash); padding: 1px 5px; bord
 
 <section id="ranking">
   <h2>Ranked models</h2>
-  <p>Main test, 2020-01 to 2026-11, models trained on 1980–2014 and tuned on 2015–2019. Forcing after the issue time is ERA5 re-analysis, which is the best a weather forecast could be, so these numbers are an upper bound for every model that uses weather.</p>
+  <p>Main test, 2020-01 to 2026-11, models trained on 1980–2014 and tuned on 2015–2019. Forcing after the issue time is ERA5 re-analysis, which is the best a weather forecast could be, so these numbers are an upper bound for every model that uses weather. "+ bias correction" subtracts each model's mean miss by lead over the previous 90 days, using only forecasts already verified at the issue time (window chosen on 2015–2019).</p>
   <!--TABLE_MAIN-->
   <h3>With real weather forecasts (archived GFS, Jul 2024 – Nov 2026)</h3>
   <p>The same models driven by the GFS forecast that had actually been issued at each lead. Models marked "forecast-error trained" saw real GFS-minus-ERA5 errors (from Jan–Jun 2024, before this test) added to their training inputs.</p>
   <!--TABLE_GFS-->
+  <h3>With ECMWF AIFS forecasts (Mar 2025 – Nov 2026)</h3>
+  <p>The same models driven by ECMWF's machine-learned AIFS, as archived by Open-Meteo. AIFS was trained to reproduce ERA5, so models trained on ERA5 transfer to it best; this is the forcing the app's feed uses.</p>
+  <!--TABLE_AIFS-->
   <h3>Against NOAA's operational guidance (ESTOFS / STOFS-2D-Global)</h3>
   <p>Only the 06z and 12z issues have a full 168 h of NOAA guidance from its 00z cycle, so this table scores everyone on those issues. The NOAA surge is bias-corrected against the last 12 h of observations, as the National Weather Service does.</p>
   <!--TABLE_OFFICIAL-->
@@ -243,15 +248,15 @@ function segs(host, options, current, onPick) {
 }
 
 /* ---------- Skill by lead ---------- */
-const SETS = [["main__perfect", "2020–26, ERA5 forcing"], ["main__gfs", "2024–26, GFS forecasts"], ["main__official_vs_gfs", "with NOAA STOFS"], ["early__perfect", "1980–91 backward"]].filter(([k]) => D.leads[k]);
+const SETS = [["main__perfect", "2020–26, ERA5 forcing"], ["main__aifs", "2025–26, AIFS forecasts"], ["main__gfs", "2024–26, GFS forecasts"], ["main__official_vs_gfs", "with NOAA STOFS"], ["early__perfect", "1980–91 backward"]].filter(([k]) => D.leads[k]);
 const METRICS = [["rmse", "RMSE (cm)", 100, v => v.toFixed(0)], ["crps", "CRPS (cm)", 100, v => v.toFixed(1)], ["cov80", "80% coverage (%)", 100, v => v.toFixed(0)], ["width80", "80% width (cm)", 100, v => v.toFixed(0)]];
-const ORDER = ["tide", "persist", "damped", "app", "stofs", "ridge", "gbm", "deep", "deep_aug"];
+const ORDER = ["tide", "persist", "damped", "app", "stofs", "ridge_db", "gbm_db", "deep_aug_v2_db", "blend_db"];
 let skillSet = SETS[0][0], skillMetric = "rmse";
 function drawSkill() {
   const lt = D.leads[skillSet], met = METRICS.find(m => m[0] === skillMetric);
   const models = ORDER.filter(m => lt[m]);
   const x = Array.from({ length: 168 }, (_, i) => i + 1);
-  const series = models.map(m => ({ key: m, label: D.labels[m] || m, color: col(m), width: m.startsWith('deep') ? 2.5 : 2, values: lt[m][skillMetric].map(v => v * met[2]) }));
+  const series = models.map(m => ({ key: m, label: D.labels[m] || m, color: col(m), width: m === 'blend_db' || m === 'ridge_db' ? 2.5 : 2, values: lt[m][skillMetric].map(v => v * met[2]) }));
   legend(document.getElementById('skill-legend'), models.map(m => [D.labels[m] || m, col(m)]));
   lineChart(document.getElementById('skill-chart'), { x, series, height: 340, xTicks: [1, 24, 48, 72, 96, 120, 144, 168].map(v => ({ v, label: v + ' h' })), yFmt: met[3], tipTitle: v => `lead ${v} h`, hlines: skillMetric === 'cov80' ? [{ y: 80 }] : [], ymin: skillMetric === 'cov80' ? 50 : 0, ymax: skillMetric === 'cov80' ? 100 : undefined, aria: 'Forecast error by lead time' });
   document.getElementById('skill-caption').textContent = skillMetric === 'cov80' ? 'A calibrated 80% interval contains the observation 80% of the time (black line).' : 'Lower is better. CRPS scores the whole forecast distribution in the same units as the error.';

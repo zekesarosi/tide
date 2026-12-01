@@ -20,11 +20,11 @@ from common import DATA, FIGURES, RESULTS, ROOT
 # Fixed identity colours (dataviz reference palette, light mode), in slot order.
 COLORS = {
     "deep": "#2a78d6", "gbm": "#eb6834", "app": "#1baf7a", "persist": "#eda100",
-    "ridge": "#e87ba4", "stofs": "#008300", "damped": "#6250d6", "deep_aug": "#e34948",
+    "ridge": "#e87ba4", "stofs": "#008300", "damped": "#6250d6", "deep_aug": "#e34948", "blend": "#0b0b0b",
 }
 COLORS_DARK = {
     "deep": "#3987e5", "gbm": "#d95926", "app": "#199e70", "persist": "#c98500",
-    "ridge": "#d55181", "stofs": "#0ca30c", "damped": "#9085e9", "deep_aug": "#e66767",
+    "ridge": "#d55181", "stofs": "#0ca30c", "damped": "#9085e9", "deep_aug": "#e66767", "blend": "#eff0ec",
 }
 LABELS = {
     "deep": "SurgeFormer ensemble", "deep_aug": "SurgeFormer, forecast-error trained", "deep_s0": "SurgeFormer, single seed",
@@ -32,8 +32,20 @@ LABELS = {
     "ridge": "Direct ridge (per lead)", "ridge_aug": "Direct ridge, forecast-error trained",
     "app": "App model (30-day ridge + AR)", "damped": "Damped anomaly", "persist": "Persistence", "tide": "Tide table only",
     "stofs": "NOAA STOFS/ESTOFS + bias fix",
+    "deep_v2": "SurgeFormer v2", "deep_aug_v2": "SurgeFormer v2, forecast-error trained", "blend": "Blend (ridge, GBM, SurgeFormer)",
+    "ridge_db": "Direct ridge + bias correction (served)", "gbm_db": "LightGBM + bias correction",
+    "deep_v2_db": "SurgeFormer v2 + bias correction", "deep_aug_v2_db": "SurgeFormer v2, error-trained + bias correction",
+    "blend_db": "Blend + bias correction", "app_db": "App model + bias correction",
 }
+# Models shown in the ranked tables (others are in results/summary.csv).
+TABLE_MODELS = ["blend_db", "deep_v2_db", "deep_aug_v2_db", "ridge_db", "gbm_db", "blend", "deep_v2", "deep_aug_v2",
+                "ridge", "gbm", "app", "stofs", "damped", "persist", "tide"]
+for k, v in {"ridge_db": "ridge", "gbm_db": "gbm", "deep_v2": "deep", "deep_v2_db": "deep", "deep_aug_v2": "deep_aug",
+             "deep_aug_v2_db": "deep_aug", "blend_db": "blend"}.items():
+    COLORS.setdefault(k, COLORS.get(v, "#4a4a4a"))
+    COLORS_DARK.setdefault(k, COLORS_DARK.get(v, "#d0d0d0"))
 FORCING_LABEL = {"perfect": "ERA5 forcing (perfect prognosis)", "gfs": "Archived GFS forecasts",
+                 "aifs": "Archived ECMWF AIFS forecasts", "ecmwf": "Archived ECMWF IFS forecasts",
                  "official_vs_perfect": "06z/12z issues, with NOAA guidance", "official_vs_gfs": "06z/12z issues, GFS forcing, with NOAA guidance"}
 
 
@@ -161,7 +173,7 @@ def fig_drivers(dr):
 
 
 def table_html(S, fold, forcing, cols):
-    d = S[(S.fold == fold) & (S.forcing == forcing)].copy()
+    d = S[(S.fold == fold) & (S.forcing == forcing) & S.model.isin(TABLE_MODELS)].copy()
     if d.empty:
         return ""
     d = d.sort_values("rmse_all")
@@ -184,6 +196,17 @@ def table_html(S, fold, forcing, cols):
     return f'<div class="tablewrap"><table><thead><tr>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table></div><p class="caption">{n:,} forecasts scored on identical issue times.</p>'
 
 
+def _round(o, nd=4):
+    """Floats to `nd` decimals (0.1 mm for levels in m), so the page stays small."""
+    if isinstance(o, float):
+        return round(o, nd) if math.isfinite(o) else None
+    if isinstance(o, dict):
+        return {k: _round(v, nd) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_round(v, nd) for v in o]
+    return o
+
+
 def main():
     S = pd.read_csv(RESULTS / "summary.csv")
     lead_tables = json.loads((DATA / "lead_tables.json").read_text())
@@ -193,11 +216,14 @@ def main():
     extra = json.loads((RESULTS / "extra.json").read_text()) if (RESULTS / "extra.json").exists() else {}
 
     # Static figures.
-    fig_lead_skill(lead_tables, "main__perfect", ["tide", "persist", "damped", "app", "ridge", "gbm", "deep"],
+    best = ["app", "ridge_db", "gbm_db", "deep_aug_v2_db", "blend_db"]
+    fig_lead_skill(lead_tables, "main__perfect", ["tide", "persist", "damped"] + best,
                    "lead_skill_main.png", "Test 2020–2026, ERA5 forcing: RMSE and 80% coverage by lead")
-    fig_lead_skill(lead_tables, "main__gfs", ["persist", "app", "gbm", "deep", "deep_aug"],
+    fig_lead_skill(lead_tables, "main__gfs", best,
                    "lead_skill_gfs.png", "Test Jul 2024–Nov 2026, archived GFS forecasts as forcing")
-    fig_lead_skill(lead_tables, "early__perfect", ["tide", "persist", "damped", "app", "ridge", "gbm", "deep"],
+    fig_lead_skill(lead_tables, "main__aifs", best,
+                   "lead_skill_aifs.png", "Test Mar 2025–Nov 2026, archived ECMWF AIFS forecasts as forcing")
+    fig_lead_skill(lead_tables, "early__perfect", ["tide", "persist", "damped", "app", "ridge_db", "gbm_db", "blend_db"],
                    "lead_skill_early.png", "Backward test 1980–1991 (trained on 1992–2015), ERA5 forcing")
     for k, ev in enumerate(events):
         fig_event(ev, f"event_{k + 1}.png")
@@ -210,7 +236,7 @@ def main():
             ("cov95", "95% cover", pct), ("skill_vs_persist", "MSE skill vs persistence", pct),
             ("skill_vs_app", "vs app", pct)]
     tables = {}
-    for fold, forcing in (("main", "perfect"), ("main", "gfs"), ("main", "official_vs_perfect"), ("main", "official_vs_gfs"), ("early", "perfect")):
+    for fold, forcing in (("main", "perfect"), ("main", "gfs"), ("main", "aifs"), ("main", "official_vs_perfect"), ("main", "official_vs_gfs"), ("early", "perfect")):
         tables[f"{fold}__{forcing}"] = table_html(S, fold, forcing, cols)
 
     ev_rows = ""
@@ -230,12 +256,21 @@ def main():
         body.append(f"<tr class='sum'><td class='name'>Peak inside 80% band</td><td></td>{hits}</tr>")
         ev_rows = f'<div class="tablewrap"><table><thead><tr><th>Event</th><th>Issued before peak</th>{head}</tr></thead><tbody>{"".join(body)}</tbody></table></div>'
 
-    payload = {"leads": lead_tables, "events": events, "drivers": {k: drivers[k] for k in ("monthly", "lag_correlation", "variance_budget", "enso")},
+    # Only what the skill chart shows (keeps the page small).
+    chart_sets = ("main__perfect", "main__aifs", "main__gfs", "main__official_vs_gfs", "early__perfect")
+    chart_models = ("tide", "persist", "damped", "app", "stofs", "ridge_db", "gbm_db", "deep_aug_v2_db", "blend_db")
+    leads = {k: {m: v for m, v in lead_tables[k].items() if m in chart_models} for k in chart_sets if k in lead_tables}
+    drawn = {"deep", "app", "stofs", "ridge", "gbm", "persist"}  # spaghetti (deep members) + EV_MODELS in the template
+    for ev in events:
+        for iss in ev.get("issues", []):
+            iss["models"] = {m: v for m, v in iss["models"].items() if m in drawn}
+    payload = {"leads": leads, "events": events, "drivers": {k: drivers[k] for k in ("monthly", "lag_correlation", "variance_budget", "enso")},
                "labels": LABELS, "colors": COLORS, "colorsDark": COLORS_DARK, "summary": S.to_dict("records"), "extra": extra}
     tpl = (ROOT / "scripts" / "report_template.html").read_text()
-    html = (tpl.replace("/*__DATA__*/null", json.dumps(payload, separators=(",", ":")).replace("</", "<\\/"))
+    html = (tpl.replace("/*__DATA__*/null", json.dumps(_round(payload), separators=(",", ":")).replace("</", "<\\/"))
             .replace("<!--TABLE_MAIN-->", tables["main__perfect"])
             .replace("<!--TABLE_GFS-->", tables["main__gfs"])
+            .replace("<!--TABLE_AIFS-->", tables["main__aifs"])
             .replace("<!--TABLE_OFFICIAL-->", tables["main__official_vs_gfs"] or tables["main__official_vs_perfect"])
             .replace("<!--TABLE_OFFICIAL_PERFECT-->", tables["main__official_vs_perfect"])
             .replace("<!--TABLE_EARLY-->", tables["early__perfect"])
