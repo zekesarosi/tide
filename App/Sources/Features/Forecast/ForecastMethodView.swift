@@ -1166,7 +1166,9 @@ private struct FeedSection: View {
                         Figure(label: "Latest miss", value: Fmt.length(miss, unit, signed: true))
                     }
                 }
-                FeedCurves(points: forecast.surge.filter { $0.date > now && $0.onDeviceSurge != nil }, unit: unit, tz: tz)
+                // The feed's 7 days and the first two of the hand-over (the on-device forecast can run for months).
+                FeedCurves(points: forecast.surge.filter { $0.date > now && $0.date <= feed.end + 2 * 86_400 && $0.onDeviceSurge != nil },
+                           unit: unit, tz: tz)
                 Text("After \(feed.end.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, timeZone: tz))) the on-device model takes over again, eased in over a day.")
                     .font(.footnote)
                     .foregroundStyle(Theme.inkSecondary)

@@ -81,6 +81,13 @@ def http_get(url: str, params: dict | None = None, retries: int = 5, timeout: in
                     body = gzip.decompress(body)
                 return body
         except urllib.error.HTTPError as e:
+            try:  # keep the provider's reason (e.g. Open-Meteo's JSON error) for the log
+                body = e.read()
+                if e.headers.get("Content-Encoding") == "gzip":
+                    body = gzip.decompress(body)
+                e.msg = f"{e.msg}: {body[:200].decode(errors='replace')}"
+            except Exception:
+                pass
             last = e
             if e.code == 404:
                 raise
