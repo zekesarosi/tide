@@ -30,6 +30,9 @@ struct ForecastDetailsView: View {
                 if steps.contains(.memory) {
                     MemorySection(forecast: f, unit: unit).id(MethodStep.memory)
                 }
+                if steps.contains(.feed) {
+                    FeedSection(forecast: f, unit: unit, tz: tz, now: now).id(MethodStep.feed)
+                }
                 if steps.contains(.blend) {
                     BlendSection(forecast: f, unit: unit, tz: tz, now: now).id(MethodStep.blend)
                 }
@@ -72,12 +75,13 @@ struct ForecastDetailsView: View {
 // MARK: - Overview
 
 enum MethodStep: String, Hashable, CaseIterable {
-    case tide, surge, memory, blend, uncertainty, odds, record
+    case tide, surge, memory, feed, blend, uncertainty, odds, record
 
     static func steps(for f: WaterLevelForecast) -> [MethodStep] {
         allCases.filter {
             switch $0 {
             case .memory: return f.method != .uncalibrated
+            case .feed: return f.surgeFeed != nil
             case .blend: return f.surge.contains { $0.officialWeight > 0.01 }
             case .record: return f.model.hindcast24hRMS != nil || f.model.rSquared != nil
             default: return true
@@ -90,6 +94,7 @@ enum MethodStep: String, Hashable, CaseIterable {
         case .tide: return "moon.stars"
         case .surge: return "wind"
         case .memory: return "arrow.uturn.backward"
+        case .feed: return "brain"
         case .blend: return "arrow.triangle.merge"
         case .uncertainty: return "plusminus"
         case .odds: return "percent"
@@ -102,6 +107,7 @@ enum MethodStep: String, Hashable, CaseIterable {
         case .tide: return "The tide"
         case .surge: return "The surge"
         case .memory: return "Memory"
+        case .feed: return "A trained model"
         case .blend: return "A second opinion"
         case .uncertainty: return "Uncertainty"
         case .odds: return "The odds"
@@ -114,6 +120,7 @@ enum MethodStep: String, Hashable, CaseIterable {
         case .tide: return "Dozens of astronomical waves, added up"
         case .surge: return "Pressure and wind, fitted to this gauge"
         case .memory: return "Today's miss, carried forward and fading"
+        case .feed: return "35 years of gauges take over the next 7 days"
         case .blend: return "Averaged with the NWS surge model"
         case .uncertainty: return "A spread that grows with lead time"
         case .odds: return "From the spread to a chance of flooding"
@@ -1138,6 +1145,69 @@ private struct DecayChart: View {
 }
 
 // MARK: - 4. Blend
+
+private struct FeedSection: View {
+    let forecast: WaterLevelForecast
+    let unit: LengthUnit
+    let tz: TimeZone
+    let now: Date
+
+    var body: some View {
+        if let feed = forecast.surgeFeed {
+            MethodSection(step: .feed, title: "The Golden Gate model") {
+                Text("At San Francisco the steps above are the backup. For the next 7 days the surge comes from a model trained on 35 years of hourly records (1980–2014) from 20 tide gauges between San Diego, Seattle and Honolulu, with the weather at six points off the coast, and tested on 2020–26, where it was about 30% more accurate than the on-device fit.")
+                Text("A server reruns it every few hours with \(feed.forcingName)'s weather forecast and subtracts its own average miss of the last 90 days. On this phone the forecast is then nudged by its miss at the latest reading, which mostly fades within hours but tends to come back a day later.")
+                HStack(spacing: 24) {
+                    Figure(label: "Issued", value: Fmt.time(feed.issued, in: tz))
+                    if let rms = feed.verifiedRMSE(nearLead: 24) {
+                        Figure(label: "A day ahead, 8 in 10", value: "±" + Fmt.length(rms * 1.2816, unit))
+                    }
+                    if let miss = feed.latestMiss {
+                        Figure(label: "Latest miss", value: Fmt.length(miss, unit, signed: true))
+                    }
+                }
+                FeedCurves(points: forecast.surge.filter { $0.date > now && $0.onDeviceSurge != nil }, unit: unit, tz: tz)
+                Text("After \(feed.end.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, timeZone: tz))) the on-device model takes over again, eased in over a day.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.inkSecondary)
+            }
+        }
+    }
+}
+
+/// The Golden Gate model's surge against the on-device model's.
+private struct FeedCurves: View {
+    let points: [SurgeForecastPoint]
+    let unit: LengthUnit
+    let tz: TimeZone
+
+    private struct Sample: Identifiable {
+        var id: String { "\(series)-\(date.timeIntervalSince1970)" }
+        let series: String
+        let date: Date
+        let value: Double
+    }
+
+    var body: some View {
+        var samples: [Sample] = []
+        for p in points {
+            guard let device = p.onDeviceSurge else { continue }
+            samples.append(Sample(series: "On-device", date: p.date, value: unit.fromMeters(device)))
+            samples.append(Sample(series: "Golden Gate model", date: p.date, value: unit.fromMeters(p.surge)))
+        }
+        return Chart(samples) { s in
+            LineMark(x: .value("Time", s.date), y: .value("Surge", s.value), series: .value("Forecast", s.series))
+                .foregroundStyle(by: .value("Forecast", s.series))
+                .lineStyle(StrokeStyle(lineWidth: s.series == "On-device" ? 1.3 : 2.5, dash: s.series == "On-device" ? [4, 3] : []))
+        }
+        .chartForegroundStyleScale(domain: ["On-device", "Golden Gate model"], range: [Theme.swell, Theme.ink])
+        .chartXAxis { dayAxis(tz) }
+        .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) }
+        .chartLegend(position: .top, alignment: .leading)
+        .frame(height: 170)
+        .accessibilityLabel("Chart: the Golden Gate model's surge forecast and the on-device model's.")
+    }
+}
 
 private struct BlendSection: View {
     let forecast: WaterLevelForecast

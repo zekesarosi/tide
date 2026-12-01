@@ -91,7 +91,10 @@ struct DriverBars: View {
             Row(label: "Air pressure", value: point.pressureComponent),
         ]
         let modelSum = out.reduce(0) { $0 + $1.value }
-        if point.officialWeight > 0.05 {
+        if (point.feedWeight ?? 0) > 0.05 {
+            // The rows above explain the on-device model; the Golden Gate model's surge differs by this.
+            out.append(Row(label: "Golden Gate model adjustment", value: point.surge - modelSum))
+        } else if point.officialWeight > 0.05 {
             out.append(Row(label: "NWS forecast adjustment", value: point.surge - modelSum))
         }
         return out.filter { abs($0.value) >= 0.005 }
@@ -198,6 +201,22 @@ struct ModelDiagnosticsView: View {
     var body: some View {
         let d = forecast.model
         VStack(alignment: .leading, spacing: 10) {
+            if let feed = forecast.surgeFeed {
+                Label("Golden Gate model, driven by \(feed.forcingName)", systemImage: "checkmark.seal")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.ink)
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                    item("Issued", feed.issued.formatted(date: .abbreviated, time: .shortened))
+                    ForEach(Array(zip(feed.verifiedLeads, feed.verifiedRMSE)), id: \.0) { lead, rms in
+                        item(lead < 24 ? "\(lead) h error" : "\(lead / 24)-day error",
+                             Fmt.length(rms, unit) + (feed.verifiedDays.map { ", last \($0) days" } ?? ""))
+                    }
+                    item("Used until", feed.end.formatted(date: .abbreviated, time: .shortened))
+                }
+                Text("On-device model (used after that, and if the Golden Gate model is unavailable):")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.inkSecondary)
+            }
             Label(methodDescription, systemImage: d.calibrated ? "checkmark.seal" : "exclamationmark.triangle")
                 .font(.subheadline)
                 .foregroundStyle(d.calibrated ? Theme.ink : Theme.warning)

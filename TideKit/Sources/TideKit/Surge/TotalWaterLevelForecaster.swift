@@ -71,10 +71,13 @@ public struct ForecastInputs: Sendable {
     public var thresholds: FloodThresholds?
     public var alerts: [WeatherAlert]
     public var storms: [TropicalCyclone]
+    /// The Golden Gate model's forecast for this station, if the feed covers it.
+    public var surgeFeed: SurgeFeed.StationForecast?
 
     public init(station: Station, datum: TidalDatum, issueTime: Date, horizonHours: Int, astronomical: AstronomicalSource,
                 observations: TimeSeries, forcing: [MetSample], official: OfficialForecast? = nil,
-                thresholds: FloodThresholds? = nil, alerts: [WeatherAlert] = [], storms: [TropicalCyclone] = []) {
+                thresholds: FloodThresholds? = nil, alerts: [WeatherAlert] = [], storms: [TropicalCyclone] = [],
+                surgeFeed: SurgeFeed.StationForecast? = nil) {
         self.station = station
         self.datum = datum
         self.issueTime = issueTime
@@ -86,6 +89,7 @@ public struct ForecastInputs: Sendable {
         self.thresholds = thresholds
         self.alerts = alerts
         self.storms = storms
+        self.surgeFeed = surgeFeed
     }
 }
 
@@ -105,6 +109,11 @@ public struct SurgeForecastPoint: Sendable, Hashable, Identifiable, Codable {
     public var officialSurge: Double?
     /// Weight given to the official guidance in the blend (0…1).
     public var officialWeight: Double
+    /// Weight of the Golden Gate model's forecast (1 where it replaces the
+    /// on-device surge, fading after its last hour; nil: not used).
+    public var feedWeight: Double? = nil
+    /// The on-device model's surge where the feed replaced it.
+    public var onDeviceSurge: Double? = nil
 }
 
 public struct ForecastEvent: Sendable, Hashable, Identifiable, Codable {
@@ -159,6 +168,8 @@ public struct WaterLevelForecast: Sendable, Hashable, Codable {
     public var tideWaves: [TideWave]? = nil
     /// Mean sea level above the datum (Z₀ of the harmonic sum).
     public var tideMeanLevel: Double? = nil
+    /// The Golden Gate model's forecast, when it supplied the surge (nil: on-device model only).
+    public var surgeFeed: SurgeFeedInfo? = nil
 
     public enum Method: String, Sendable, Hashable, Codable {
         /// Calibrated regression + AR(1) persistence (+ official blend).
@@ -288,6 +299,23 @@ public enum TotalWaterLevelForecaster {
             return point
         }
 
+        // The Golden Gate model, where it covers this station and is current: its
+        // trained, bias-corrected surge replaces the on-device one (and the official
+        // blend, which it beats) for its 7 days, then hands back over.
+        var feedInfo: SurgeFeedInfo?
+        if let feed = input.surgeFeed, astronomical.isTidal {
+            let latest = SurgeFeedBlend.latestResidual(input.observations.sliced(from: now - 6 * 3_600, to: now)) { astronomical.height(at: $0) }
+            if let applied = SurgeFeedBlend.apply(feed, device: surge, residuals: residuals, latest: latest, now: now,
+                                                  sigmaInflation: inflation) {
+                surge = applied.points
+                feedInfo = applied.info
+                let issued = DateFormatter.localizedString(from: feed.issued, dateStyle: .none, timeStyle: .short)
+                notes.append("Surge for the next \(Int((feed.end.timeIntervalSince(now) / 86_400).rounded())) days from the Golden Gate model (trained on 35 years of West Coast gauges, driven by \(applied.info.forcingName)), issued \(issued) and corrected to the latest reading. The on-device model takes over after it.")
+            } else {
+                notes.append("The Golden Gate model's forecast is out of date, so the on-device model is used.")
+            }
+        }
+
         // Long-range outlook: past the end of the weather forecast, relax the
         // surge toward this station's typical residual over the last 30 days
         // and widen the band to its spread, so the tide outlook can run for
@@ -347,7 +375,8 @@ public enum TotalWaterLevelForecaster {
             officialTotal: officialTotal, events: events, thresholds: input.thresholds, model: model.diagnostics,
             alerts: input.alerts.filter(\.isCoastal), nearbyStorms: nearby, notes: notes, method: method,
             weatherHorizon: weatherHorizon, tideWaves: harmonicWaves(astronomical, at: now),
-            tideMeanLevel: { if case .harmonic(let p) = astronomical { return p.meanLevel }; return nil }())
+            tideMeanLevel: { if case .harmonic(let p) = astronomical { return p.meanLevel }; return nil }(),
+            surgeFeed: feedInfo)
     }
 
     static func harmonicWaves(_ source: AstronomicalSource, at date: Date) -> [TideWave]? {

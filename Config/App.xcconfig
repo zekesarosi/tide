@@ -26,5 +26,11 @@ DEVELOPMENT_TEAM =
 // there for writing a URL in an .xcconfig).
 TIDE_BAY_LIVE_URL =
 
+// Golden Gate surge model: URL of the surge-feed.json asset that
+// .github/workflows/surge-feed.yml publishes. Used for San Francisco's surge
+// forecast; empty = the on-device surge model everywhere, no download. Set it in
+// Secrets.xcconfig, like TIDE_BAY_LIVE_URL.
+TIDE_SURGE_FEED_URL =
+
 // Local, untracked overrides (see Secrets.example.xcconfig).
 #include? "Secrets.xcconfig"

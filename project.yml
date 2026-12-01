@@ -66,6 +66,8 @@ targets:
         TideKeychainGroup: $(AppIdentifierPrefix)$(TIDE_BUNDLE_ID).shared
         # SF Bay live layer (sfbay.residual.deflate); empty = tide only, no network.
         TideBayLiveURL: $(TIDE_BAY_LIVE_URL)
+        # Golden Gate surge model (surge-feed.json); empty = on-device surge model only.
+        TideSurgeFeedURL: $(TIDE_SURGE_FEED_URL)
     settings:
       base:
         PRODUCT_NAME: TideForecast
@@ -111,6 +113,7 @@ targets:
         TideAdmiraltyKey: $(UK_ADMIRALTY_KEY)
         TideAppGroup: group.$(TIDE_BUNDLE_ID)
         TideKeychainGroup: $(AppIdentifierPrefix)$(TIDE_BUNDLE_ID).shared
+        TideSurgeFeedURL: $(TIDE_SURGE_FEED_URL)
     settings:
       base:
         PRODUCT_NAME: TideWidgets

@@ -266,6 +266,10 @@ struct StationDetailView: View {
     }
 
     private func confidenceText(_ f: WaterLevelForecast) -> String {
+        if let feed = f.surgeFeed, let rms = feed.verifiedRMSE(nearLead: 24) {
+            let days = feed.verifiedDays.map { " over the last \($0) days" } ?? ""
+            return "The Golden Gate model's forecast was within ±\(Fmt.length(rms * 1.2816, unit)) a day ahead\(days), 8 times in 10."
+        }
         if let rms = f.model.hindcast24hRMS {
             return "In recent tests this station's forecast was within ±\(Fmt.length(rms * 1.2816, unit)) a day ahead, 8 times in 10."
         }
@@ -285,6 +289,7 @@ struct StationDetailView: View {
             case .openMeteo: return "Open-Meteo"
             case .dfoIWLS: return "Fisheries and Oceans Canada"
             case .ukAdmiralty: return "UK Hydrographic Office"
+            case .surgeFeed: return "Golden Gate model"
             }
         }
         return Array(Set(names)).sorted().joined(separator: " · ")

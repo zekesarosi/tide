@@ -11,6 +11,8 @@ public enum DataSourceID: String, Sendable, Codable, CaseIterable, Hashable {
     case openMeteo = "open-meteo"
     case dfoIWLS = "dfo-iwls"
     case ukAdmiralty = "uk-admiralty"
+    /// The Golden Gate surge model's published forecast (`surge-feed.json`).
+    case surgeFeed = "surge-feed"
 }
 
 /// How a source authenticates requests.
@@ -79,6 +81,12 @@ public struct DataSourceInfo: Sendable, Hashable, Identifiable {
               attribution: "Tidal predictions © Crown Copyright, UK Hydrographic Office.",
               auth: .apiKeyHeader(name: "Ocp-Apim-Subscription-Key", required: true),
               notes: "Requires a subscription key from the Admiralty developer portal."),
+        .init(id: .surgeFeed, name: "Golden Gate surge model", agency: "This app's forecast feed (NOAA gauges, ECMWF AIFS weather)",
+              homepage: URL(string: "https://www.ecmwf.int/en/forecasts/dataset/aifs-machine-learning-data")!,
+              termsURL: URL(string: "https://open-meteo.com/en/terms")!,
+              attribution: "San Francisco surge forecast from NOAA/NOS/CO-OPS water levels and ECMWF AIFS (or NOAA GFS) weather by Open-Meteo.com (CC BY 4.0).",
+              auth: .none,
+              notes: "Published every few hours by the app's surge-feed workflow; used for San Francisco when configured."),
     ]
 
     public static func info(_ id: DataSourceID) -> DataSourceInfo {

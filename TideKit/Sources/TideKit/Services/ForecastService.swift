@@ -48,10 +48,13 @@ public final class ForecastService: Sendable {
     public let admiralty: AdmiraltyClient
     /// Recent gauge records, so refreshes fetch only new readings (nil: fetch the whole window each time).
     public let observations: ObservationArchive?
+    /// The Golden Gate model's published forecast (nil: not configured; on-device model only).
+    public let surgeFeed: SurgeFeedClient?
 
-    public init(api: APIClient, observations: ObservationArchive? = nil) {
+    public init(api: APIClient, observations: ObservationArchive? = nil, surgeFeedURL: URL? = nil) {
         self.api = api
         self.observations = observations
+        surgeFeed = surgeFeedURL.map { SurgeFeedClient(api: api, url: $0) }
         coops = NOAACoopsClient(api: api)
         nws = NWSAlertsClient(api: api)
         nwps = NWPSClient(api: api)
@@ -130,6 +133,7 @@ public final class ForecastService: Sendable {
             ? Self.capture(.nwps, "official forecast") { try await self.nwps.forecast(lid: station.nwsLID!) }
             : (nil, nil)
         async let ctx = sharedContext(station, options, now)
+        async let feed = station.isTidal ? surgeFeedForecast(station) : (nil, nil)
 
         let (constituents, harconStatus) = await harcon
         let (datumSet, datumStatus) = await datums
@@ -137,8 +141,9 @@ public final class ForecastService: Sendable {
         let (observations, obsStatus) = await obs
         let (off, offStatus) = await official
         let context = await ctx
+        let (feedForecast, feedStatus) = await feed
 
-        var sources = [harconStatus, datumStatus, floodStatus, obsStatus, offStatus].compactMap { $0 } + context.sources
+        var sources = [harconStatus, datumStatus, floodStatus, obsStatus, offStatus, feedStatus].compactMap { $0 } + context.sources
 
         let astronomical: AstronomicalSource
         if station.isTidal {
@@ -164,8 +169,17 @@ public final class ForecastService: Sendable {
         let input = ForecastInputs(station: station, datum: datum, issueTime: now, horizonHours: options.horizonHours,
                                    astronomical: astronomical, observations: observations ?? .empty,
                                    forcing: context.forcing ?? [], official: off ?? nil, thresholds: thresholds,
-                                   alerts: context.alerts ?? [], storms: context.storms ?? [])
+                                   alerts: context.alerts ?? [], storms: context.storms ?? [], surgeFeed: feedForecast ?? nil)
         return ForecastResult(forecast: TotalWaterLevelForecaster.forecast(input), sources: sources, datum: datum, datums: datumSet)
+    }
+
+    /// The feed's forecast for `station`, with a status only for stations the feed
+    /// covers: every other station would otherwise list it as a source.
+    private func surgeFeedForecast(_ station: Station) async -> (SurgeFeed.StationForecast??, SourceStatus?) {
+        guard let surgeFeed else { return (nil, nil) }
+        let (value, status) = await Self.capture(.surgeFeed, "Golden Gate model") { try await surgeFeed.forecast(for: station) }
+        let covered = (value ?? nil) != nil || SurgeFeedClient.coveredStations.contains(station.id)
+        return covered ? (value, status) : (nil, nil)
     }
 
     private func dfoForecast(_ station: Station, _ options: ForecastOptions, _ now: Date) async throws -> ForecastResult {

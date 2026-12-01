@@ -48,7 +48,20 @@ enum AppGroup {
     static func makeService(identity: AppIdentity = .fromBundle(), credentials: CredentialStore = credentials()) -> ForecastService {
         let api = APIClient(identity: identity, credentials: credentials,
                             diskCache: DiskResponseCache(directory: containerURL.appendingPathComponent("HTTP", isDirectory: true)))
-        return ForecastService(api: api, observations: ObservationArchive(directory: containerURL.appendingPathComponent("Observations", isDirectory: true)))
+        return ForecastService(api: api, observations: ObservationArchive(directory: containerURL.appendingPathComponent("Observations", isDirectory: true)),
+                               surgeFeedURL: surgeFeedURL)
+    }
+
+    /// The Golden Gate model's feed (Info.plist `TideSurgeFeedURL`, from
+    /// Config/App.xcconfig); nil: the on-device surge model everywhere.
+    /// Debug builds also take `-SurgeFeedURL <url>`.
+    static var surgeFeedURL: URL? {
+        var raw = plistString("TideSurgeFeedURL")
+        #if DEBUG
+        if let s = UserDefaults.standard.string(forKey: "SurgeFeedURL"), !s.isEmpty { raw = s }
+        #endif
+        guard let raw, let url = URL(string: raw), url.scheme == "https" || url.scheme == "http" else { return nil }
+        return url
     }
 
     static func credentials() -> CredentialStore {
