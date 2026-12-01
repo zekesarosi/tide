@@ -27,6 +27,7 @@ enum Fmt {
         cal.timeZone = tz
         if cal.isDate(date, inSameDayAs: now) { return "Today" }
         if let t = cal.date(byAdding: .day, value: 1, to: now), cal.isDate(date, inSameDayAs: t) { return "Tomorrow" }
+        if let y = cal.date(byAdding: .day, value: -1, to: now), cal.isDate(date, inSameDayAs: y) { return "Yesterday" }
         return date.formatted(Date.FormatStyle(timeZone: tz).weekday(.wide))
     }
 

@@ -310,6 +310,40 @@ final class ForecasterTests: XCTestCase {
         XCTAssertFalse(o.highs.isEmpty)
     }
 
+    func testRecordedTidesPairTheTableWithWhatWasMeasured() throws {
+        let predictor = try batteryPredictor()
+        let trainStart = now - 33 * 86_400
+        // Water running +0.3 m above the tide table, with a gap in the record 30–24 h ago.
+        var obs: [TimeSeriesPoint] = []
+        var t = trainStart
+        while t <= now {
+            if !(now - 30 * 3_600 ..< now - 24 * 3_600).contains(t) {
+                obs.append(.init(date: t, value: predictor.height(at: t) + 0.3))
+            }
+            t += 360
+        }
+        let station = Station(source: .noaaCoops, code: "8518750", name: "The Battery", latitude: 40.7, longitude: -74.01)
+        let f = TotalWaterLevelForecaster.forecast(ForecastInputs(
+            station: station, datum: .mllw, issueTime: now, horizonHours: 48,
+            astronomical: .harmonic(predictor), observations: TimeSeries(points: obs),
+            forcing: forcing(from: trainStart, hours: 36 * 24)))
+
+        let recorded = f.recordedTides
+        // Two days of history: about eight highs and lows, less those lost to the gap and the edges.
+        XCTAssertGreaterThanOrEqual(recorded.count, 4)
+        XCTAssertLessThanOrEqual(recorded.count, 8)
+        for r in recorded {
+            XCTAssertLessThan(r.table.date, f.issued)
+            XCTAssertEqual(r.surge, 0.3, accuracy: 0.02)
+            XCTAssertLessThan(abs(r.observed.date.timeIntervalSince(r.table.date)), 15 * 60)
+            XCTAssertFalse((now - 30 * 3_600 ..< now - 24 * 3_600).contains(r.table.date))
+        }
+        // Without observations there is nothing recorded.
+        var empty = f
+        empty.observed = .empty
+        XCTAssertTrue(empty.recordedTides.isEmpty)
+    }
+
     func testForecastRoundTripsThroughDisk() throws {
         let predictor = try batteryPredictor()
         let station = Station(source: .noaaCoops, code: "8518750", name: "The Battery", latitude: 40.7, longitude: -74.01)

@@ -152,43 +152,96 @@ struct AllTidesView: View {
     @Environment(\.forecastNow) private var forecastNow
     private var now: Date { forecastNow ?? Date() }
 
-    private var days: [(day: String, events: [ForecastEvent])] {
+    /// Measured highs and lows of the last two days, then the forecast ones.
+    private var days: [(day: Date, title: String, recorded: [RecordedTide], events: [ForecastEvent])] {
         var cal = Calendar.current
         cal.timeZone = tz
+        let past = Dictionary(grouping: forecast.recordedTides) { cal.startOfDay(for: $0.table.date) }
         let groups = Dictionary(grouping: forecast.events) { cal.startOfDay(for: $0.date) }
-        return groups.keys.sorted().map { key in
-            (Fmt.dayName(key, in: tz, relativeTo: now), groups[key]!.sorted { $0.date < $1.date })
+        return Set(past.keys).union(groups.keys).sorted().map { key in
+            let title = Fmt.dayName(key, in: tz, relativeTo: now) + ", "
+                + key.formatted(Date.FormatStyle(timeZone: tz).month(.abbreviated).day())
+            return (key, title, past[key] ?? [], (groups[key] ?? []).sorted { $0.date < $1.date })
         }
     }
 
+    private var rangeScale: TideRangeScale { TideRangeScale(forecast) }
+
     var body: some View {
-        List {
-            ForEach(days, id: \.day) { group in
-                Section(group.day) {
-                    ForEach(group.events) { e in
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("\(Phrase.eventName(e.kind)) \(Fmt.time(e.date, in: tz))").font(.body.weight(.semibold))
-                                Text("Tide table \(Fmt.length(e.astronomical, unit)) · \(Fmt.length(e.surge, unit, signed: true))")
-                                    .font(.caption).foregroundStyle(Theme.inkSecondary)
-                            }
-                            Spacer()
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text(Fmt.length(e.total, unit)).font(.rowValue).monospacedDigit()
-                                Text("\(Fmt.length(e.lower80, unit))–\(Fmt.length(e.upper80, unit))")
-                                    .font(.caption2).foregroundStyle(Theme.inkSecondary).monospacedDigit()
-                            }
+        let days = days
+        ScrollViewReader { proxy in
+            List {
+                ForEach(days, id: \.day) { group in
+                    Section(group.title) {
+                        ForEach(group.recorded) { r in
+                            RecordedTideRow(tide: r, unit: unit, tz: tz).id(r.id)
                         }
-                        .accessibilityElement(children: .combine)
+                        ForEach(group.events) { e in
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("\(Phrase.eventName(e.kind)) \(Fmt.time(e.date, in: tz))").font(.body.weight(.semibold))
+                                    Text("Tide table \(Fmt.length(e.astronomical, unit)) · \(Fmt.length(e.surge, unit, signed: true))")
+                                        .font(.caption).foregroundStyle(Theme.inkSecondary)
+                                }
+                                Spacer()
+                                VStack(alignment: .trailing, spacing: 2) {
+                                    Text(Fmt.length(e.total, unit)).font(.rowValue).monospacedDigit()
+                                    TideRangeBar(event: e, scale: rangeScale, unit: unit)
+                                }
+                            }
+                            .accessibilityElement(children: .combine)
+                            .id(e.id)
+                        }
                     }
                 }
             }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(Theme.mist)
+            .navigationTitle("Tides")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { TideRangeLegendButton(scale: rangeScale, unit: unit) }
+            .onAppear {
+                // Open at today; the measured tides of the days before are a scroll up.
+                // The day before's last row goes under the navigation bar, leaving
+                // today's header as the first thing in view.
+                var cal = Calendar.current
+                cal.timeZone = tz
+                let today = cal.startOfDay(for: now)
+                guard let i = days.firstIndex(where: { $0.day >= today }), i > 0,
+                      let last = days[i - 1].events.last?.id ?? days[i - 1].recorded.last?.id else { return }
+                proxy.scrollTo(last, anchor: .top)
+            }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(Theme.mist)
-        .navigationTitle("Tides")
-        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// A past high or low as measured: when it peaked, how high, and how far
+/// it ran from the tide table (the recorded surge).
+private struct RecordedTideRow: View {
+    let tide: RecordedTide
+    let unit: LengthUnit
+    let tz: TimeZone
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(Phrase.eventName(tide.kind)) \(Fmt.time(tide.observed.date, in: tz))").font(.body.weight(.semibold))
+                (Text("Tide table \(Fmt.length(tide.table.height, unit)) · ")
+                    + Text(Fmt.length(tide.surge, unit, signed: true)).foregroundStyle(Theme.harbor).fontWeight(.semibold)
+                    + Text(" measured"))
+                    .font(.caption).foregroundStyle(Theme.inkSecondary)
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(Fmt.length(tide.observed.height, unit)).font(.rowValue).monospacedDigit()
+                    .foregroundStyle(Theme.harbor)
+                Text("Observed").font(.caption2).foregroundStyle(Theme.harbor)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(Phrase.eventName(tide.kind)) \(Fmt.time(tide.observed.date, in: tz)), observed \(Fmt.length(tide.observed.height, unit)), "
+            + "\(Fmt.length(tide.surge, unit, signed: true)) versus the tide table's \(Fmt.length(tide.table.height, unit))")
     }
 }
 
