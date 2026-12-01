@@ -24,6 +24,11 @@ Highlights:
   * pressure (inverse barometer) and quadratic wind stress, with fast and slow memory;
   * tide–surge interaction terms;
   * learned persistence of the current anomaly.
+* **A trained model for San Francisco.** The Golden Gate model, trained on 35 years
+  of hourly data from 20 West Coast gauges and driven by ECMWF AIFS, supplies San
+  Francisco's surge for the next 7 days. A workflow republishes it every 3 hours.
+  In tests on 2025–26 it was about 30 % more accurate than the on-device model,
+  which remains the fallback ([docs/SURGE_FEED.md](docs/SURGE_FEED.md)).
 * **Skill-weighted blending.** The model is blended with naive persistence and
   with the **official NWS coastal forecast** (NWPS). The NWS forecast's datum is
   aligned automatically, and each source's weight comes from its own recent accuracy.

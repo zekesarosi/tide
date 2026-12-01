@@ -66,6 +66,9 @@ NOAA's published times to within NOAA's 1-minute rounding.
 
 ## Storm surge model (`SurgeModel`)
 
+(At San Francisco, the Golden Gate model's published forecast replaces this model's
+surge for 7 days when it's configured and current: see [SURGE_FEED.md](SURGE_FEED.md).)
+
 Target: the hourly non-tidal residual `r(t) = observed − astronomical`.
 Training uses the last 30 days. Forcing comes from Open-Meteo `past_days`
 over the same window, so the training and forecast forcing have the same
