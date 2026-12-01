@@ -259,6 +259,7 @@ def main():
     ap.add_argument("--sf-only", action="store_true", help="ablation: no other tide gauges")
     ap.add_argument("--predict-only", action="store_true", help="load saved weights instead of training")
     ap.add_argument("--v2", action="store_true", help="lead-normalised loss + linear skip from recent SF residuals")
+    ap.add_argument("--resume", action="store_true", help="reuse seeds whose weights are already saved")
     a = ap.parse_args()
     fold = FOLDS[a.fold]
     tag = "deep_aug" if a.aug else "deep"
@@ -282,12 +283,14 @@ def main():
     print(f"{tag} {fold.name}: train {len(tr)} issues, val {len(va)}, test {len(te)}, gfs {len(gi)}; device {DEV}", flush=True)
     preds = {"perfect": [], "perfect_val": [], "gfs": []}
     for seed in range(a.seeds):
-        if a.predict_only:
+        wpath = MODELS / f"{tag}_{fold.name}_s{seed}.pt"
+        if a.predict_only or (a.resume and wpath.exists()):
+            print(f"  seed {seed}: loading {wpath.name}", flush=True)
             model = SurgeFormer(data.cp, data.cf, data.cs, dropout=0.2, skip=a.v2).to(DEV)
-            model.load_state_dict(torch.load(MODELS / f"{tag}_{fold.name}_s{seed}.pt", map_location=DEV))
+            model.load_state_dict(torch.load(wpath, map_location=DEV))
         else:
             model = train_one(data, tr, va_fit, seed, a.epochs, a.aug, v2=a.v2)
-            torch.save(model.state_dict(), MODELS / f"{tag}_{fold.name}_s{seed}.pt")
+            torch.save(model.state_dict(), wpath)
         preds["perfect"].append(predict(model, data, te))
         preds["perfect_val"].append(predict(model, data, va))
         if gfs_fut is not None:
