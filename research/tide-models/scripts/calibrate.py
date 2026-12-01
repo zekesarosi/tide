@@ -15,7 +15,7 @@ import sys
 import numpy as np
 
 from common import DATA
-from features import FOLDS, QUANTILES, load, load_forecast, save_forecast, targets
+from features import NWP_SOURCES, FOLDS, QUANTILES, load, load_forecast, save_forecast, targets
 
 MID = len(QUANTILES) // 2
 I10, I90 = list(QUANTILES).index(0.1), list(QUANTILES).index(0.9)
@@ -47,7 +47,7 @@ def main():
             z = np.load(f)
             s = fit_scale(z["q"].astype(np.float64), targets(df, z["issue"]))
             print(model, fold, "scale at 1/24/72/168 h:", np.round(s[[0, 23, 71, 167]], 2))
-            for forcing in ("perfect", "gfs"):
+            for forcing in ("perfect", *NWP_SOURCES):
                 g = DATA / "forecasts" / f"{model}__{fold}__{forcing}.npz"
                 if not g.exists():
                     continue

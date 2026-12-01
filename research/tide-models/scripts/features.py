@@ -98,13 +98,16 @@ def met_frame(df: pd.DataFrame, source: str = "era5") -> dict[str, np.ndarray]:
     return out
 
 
-def gfs_forcing(df: pd.DataFrame, name: str, var: str, issue_idx: np.ndarray) -> np.ndarray:
-    """[n_issue, H] GFS forecast of var at point `name` for valid times t+1..t+H as issued
-    ~lead days before; day bin k = ceil(lead/24) (k=1 for leads 1-24, ..., 7 for 145-168)."""
+NWP_SOURCES = ("gfs", "ecmwf", "aifs")  # archived forecast forcings (2024+)
+
+
+def gfs_forcing(df: pd.DataFrame, name: str, var: str, issue_idx: np.ndarray, src: str = "gfs") -> np.ndarray:
+    """[n_issue, H] forecast (src = gfs, ecmwf or aifs) of var at point `name` for valid times t+1..t+H
+    as issued ~lead days before; day bin k = ceil(lead/24) (k=1 for leads 1-24, ..., 7 for 145-168)."""
     out = np.full((len(issue_idx), H), np.nan)
     for j, L in enumerate(LEADS):
         k = int(np.ceil(L / 24))
-        col = f"gfs_{name}_{var}_d{k}"
+        col = f"{src}_{name}_{var}_d{k}"
         if col in df:
             out[:, j] = df[col].to_numpy(np.float64)[issue_idx + L]
     return out

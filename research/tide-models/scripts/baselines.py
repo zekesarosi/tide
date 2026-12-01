@@ -18,7 +18,7 @@ import numpy as np
 
 import app_model
 from common import DATA
-from features import FOLDS, H, LEADS, gaussian_quantiles, issue_times, load, rolling_mean, save_forecast, target_series, targets
+from features import NWP_SOURCES, FOLDS, H, LEADS, gaussian_quantiles, issue_times, load, rolling_mean, save_forecast, target_series, targets
 
 
 def simple(df, fold):
@@ -58,11 +58,11 @@ def simple(df, fold):
 
 
 def app(df, fold, va, te):
-    for forcing in ("perfect", "gfs"):
+    for forcing in ("perfect", *NWP_SOURCES):
         idx = te
-        if forcing == "gfs":
+        if forcing != "perfect":
             idx = te[df.index[te] >= "2024-01-02"]
-            if len(idx) == 0 or "gfs_gg_p_d1" not in df:
+            if len(idx) == 0 or f"{forcing}_gg_p_d1" not in df:
                 continue
         mean, sigma, diags = app_model.run(df, idx, forcing)
         q = gaussian_quantiles(mean, sigma)

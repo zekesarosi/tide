@@ -19,7 +19,7 @@ import sys
 import numpy as np
 
 from common import DATA, RESULTS
-from features import FOLDS, H, QUANTILES, load, save_forecast, targets
+from features import NWP_SOURCES, FOLDS, H, QUANTILES, load, save_forecast, targets
 
 MID = len(QUANTILES) // 2
 
@@ -79,7 +79,7 @@ def main():
         W /= W.sum(1, keepdims=True)
         out[fold] = {m: [round(float(x), 3) for x in W[[0, 5, 11, 23, 47, 71, 119, 167], c]] for c, m in enumerate(members)}
         print(name, fold, "weights at 1/6/12/24/48/72/120/168 h:", out[fold])
-        for forcing, mem in (("perfect_val", members), ("perfect", members), ("gfs", gfs_members)):
+        for forcing, mem in (("perfect_val", members), ("perfect", members), *((s, gfs_members) for s in NWP_SOURCES)):
             if mem is None:
                 continue
             fs = [DATA / "forecasts" / f"{m}__{fold}__{forcing}.npz" for m in mem]

@@ -3,7 +3,7 @@
 Columns
 * wl_<code>, tide_<code>, res_<code>: observed, NOAA-predicted and residual (m, MLLW).
 * <pt>_p, <pt>_u, <pt>_v: ERA5 sea-level pressure (hPa) and 10 m wind (m/s, towards east/north).
-* gfs_<var>_d<k>: GFS forecast valid at that hour issued k days earlier (2024+).
+* <src>_<point>_<var>_d<k>: forecast valid at that hour issued k days earlier (2024+), src = gfs, ecmwf, aifs.
 * <buoy>_p, _u, _v, _hs, _tp: NDBC buoy pressure, wind, wave height and period.
 * sac_q, sj_q: daily river discharge (m3/s), stamped at the end of the day it describes.
 * oni: Oceanic Nino Index, stamped one month after the 3-month season ends (when it is published).
@@ -89,13 +89,16 @@ def era5() -> pd.DataFrame:
     return pd.DataFrame(cols, index=INDEX)
 
 
-def gfs() -> pd.DataFrame:
-    return pd.concat([gfs_point(n) for n in ERA5_POINTS], axis=1)
+NWP_SOURCES = ("gfs", "ecmwf", "aifs")
 
 
-def gfs_point(name: str) -> pd.DataFrame:
+def nwp() -> pd.DataFrame:
+    return pd.concat([nwp_point(s, n) for s in NWP_SOURCES for n in ERA5_POINTS], axis=1)
+
+
+def nwp_point(src: str, name: str) -> pd.DataFrame:
     parts = []
-    for f in sorted((RAW / "gfs_prev").glob(f"{name}_*.json")):
+    for f in sorted((RAW / f"{src}_prev").glob(f"{name}_*.json")):
         h = json.loads(f.read_text())["hourly"]
         df = pd.DataFrame(h)
         df.index = pd.to_datetime(df.pop("time"), utc=True)
@@ -111,9 +114,9 @@ def gfs_point(name: str) -> pd.DataFrame:
         if p is None:
             continue
         r = np.radians(dr)
-        out[f"gfs_{name}_p_d{k}"] = p
-        out[f"gfs_{name}_u_d{k}"] = -spd * np.sin(r)
-        out[f"gfs_{name}_v_d{k}"] = -spd * np.cos(r)
+        out[f"{src}_{name}_p_d{k}"] = p
+        out[f"{src}_{name}_u_d{k}"] = -spd * np.sin(r)
+        out[f"{src}_{name}_v_d{k}"] = -spd * np.cos(r)
     return pd.DataFrame(out, index=INDEX)
 
 
@@ -237,7 +240,7 @@ def apply_qc(df: pd.DataFrame) -> pd.DataFrame:
 def main():
     import sys
     parts = [coops(c) for c in COOPS_STATIONS]
-    parts += [era5(), gfs(), ndbc(), usgs(), oni()]
+    parts += [era5(), nwp(), ndbc(), usgs(), oni()]
     df = pd.concat(parts, axis=1).astype("float32")
     df.index.name = "time"
     if "--no-qc" not in sys.argv:

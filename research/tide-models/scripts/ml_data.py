@@ -69,9 +69,9 @@ def future_met(df, met: np.ndarray, issue_idx: np.ndarray, source: str = "perfec
         return met[issue_idx[:, None] + LEADS[None, :]]
     out = np.empty((len(issue_idx), H, len(MET_CH)))
     for k, pt in enumerate(POINTS):
-        p = gfs_forcing(df, pt, "p", issue_idx) - 1013.25
-        u = gfs_forcing(df, pt, "u", issue_idx)
-        v = gfs_forcing(df, pt, "v", issue_idx)
+        p = gfs_forcing(df, pt, "p", issue_idx, source) - 1013.25
+        u = gfs_forcing(df, pt, "u", issue_idx, source)
+        v = gfs_forcing(df, pt, "v", issue_idx, source)
         for j, arr in enumerate(_with_stress(p, u, v)):
             out[:, :, k * 5 + j] = arr
     return out
@@ -101,15 +101,15 @@ def apply_error(fut: np.ndarray, err: np.ndarray, scale) -> np.ndarray:
     return out
 
 
-def gfs_issue_times(df, idx: np.ndarray) -> np.ndarray:
-    """Issue hours in the realistic-forcing test period with complete GFS future forcing."""
+def gfs_issue_times(df, idx: np.ndarray, src: str = "gfs") -> np.ndarray:
+    """Issue hours in the realistic-forcing test period with complete future forcing from `src`."""
     idx = idx[df.index[idx] >= GFS_TEST_START]
-    if "gfs_gg_p_d1" not in df or len(idx) == 0:
+    if f"{src}_gg_p_d1" not in df or len(idx) == 0:
         return idx[:0]
-    p = gfs_forcing(df, "gg", "p", idx)
-    ok = ~np.isnan(p).any(1)
+    ok = np.ones(len(idx), bool)
     for pt in POINTS:
-        if f"gfs_{pt}_p_d1" not in df:
+        if f"{src}_{pt}_p_d1" not in df:
             return idx[:0]
-        ok &= ~np.isnan(gfs_forcing(df, pt, "p", idx)).any(1)
+        for var in ("p", "u", "v"):
+            ok &= ~np.isnan(gfs_forcing(df, pt, var, idx, src)).any(1)
     return idx[ok]

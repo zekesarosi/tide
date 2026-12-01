@@ -24,7 +24,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from common import MODELS
-from features import FOLDS, H, hour_index, LEADS, QUANTILES, issue_times, load, rolling_mean, save_forecast, target_series
+from features import NWP_SOURCES, FOLDS, H, hour_index, LEADS, QUANTILES, issue_times, load, rolling_mean, save_forecast, target_series
 from ml_data import (MET_CH, POINTS, error_library, future_met, gfs_issue_times, met_matrix, slow_channels,
                      station_residuals, tide_channels)
 
@@ -278,10 +278,14 @@ def main():
     va_fit = issue_times(df, *fold.val, step=12)
     va = issue_times(df, *fold.val)
     te = issue_times(df, *fold.test)
-    gi = gfs_issue_times(df, te) if fold.name == "main" else te[:0]
-    gfs_fut = future_met(df, data.met, gi, "gfs") if len(gi) else None
-    print(f"{tag} {fold.name}: train {len(tr)} issues, val {len(va)}, test {len(te)}, gfs {len(gi)}; device {DEV}", flush=True)
-    preds = {"perfect": [], "perfect_val": [], "gfs": []}
+    nwp = {}
+    for src in NWP_SOURCES if fold.name == "main" else ():
+        gi = gfs_issue_times(df, te, src)
+        if len(gi):
+            nwp[src] = (gi, future_met(df, data.met, gi, src))
+    print(f"{tag} {fold.name}: train {len(tr)} issues, val {len(va)}, test {len(te)}, "
+          + ", ".join(f"{s} {len(v[0])}" for s, v in nwp.items()) + f"; device {DEV}", flush=True)
+    preds = {"perfect": [], "perfect_val": [], **{s: [] for s in nwp}}
     for seed in range(a.seeds):
         wpath = MODELS / f"{tag}_{fold.name}_s{seed}.pt"
         if a.predict_only or (a.resume and wpath.exists()):
@@ -293,9 +297,9 @@ def main():
             torch.save(model.state_dict(), wpath)
         preds["perfect"].append(predict(model, data, te))
         preds["perfect_val"].append(predict(model, data, va))
-        if gfs_fut is not None:
-            preds["gfs"].append(predict(model, data, gi, gfs_fut))
-    for forcing, idx in (("perfect", te), ("perfect_val", va), ("gfs", gi)):
+        for src, (gi, fut) in nwp.items():
+            preds[src].append(predict(model, data, gi, fut))
+    for forcing, idx in (("perfect", te), ("perfect_val", va), *((s, v[0]) for s, v in nwp.items())):
         if not preds[forcing]:
             continue
         P = np.stack(preds[forcing])  # [S, n, H, Q]

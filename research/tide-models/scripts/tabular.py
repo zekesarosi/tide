@@ -17,7 +17,7 @@ import lightgbm as lgb
 import numpy as np
 
 from common import MODELS
-from features import FOLDS, H, LEADS, QUANTILES, ema, gaussian_quantiles, issue_times, load, rolling_mean, save_forecast, target_series
+from features import NWP_SOURCES, FOLDS, H, LEADS, QUANTILES, ema, gaussian_quantiles, issue_times, load, rolling_mean, save_forecast, target_series
 from ml_data import (MET_CH, POINTS, STATIONS, apply_error, error_library, future_met, gfs_issue_times, met_matrix,
                      slow_channels, station_residuals, tide_channels)
 
@@ -224,9 +224,10 @@ def main():
     va = issue_times(df, *fold.val)
     te = issue_times(df, *fold.test)
     sets = [("perfect", te, future_met(df, ctx.met, te)), ("perfect_val", va, future_met(df, ctx.met, va))]
-    gi = gfs_issue_times(df, te) if fold.name == "main" else te[:0]
-    if len(gi):
-        sets.append(("gfs", gi, future_met(df, ctx.met, gi, "gfs")))
+    for src in NWP_SOURCES if fold.name == "main" else ():
+        gi = gfs_issue_times(df, te, src)
+        if len(gi):
+            sets.append((src, gi, future_met(df, ctx.met, gi, src)))
 
     # Ridge.
     t0 = time.time()

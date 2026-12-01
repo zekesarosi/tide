@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from common import DATA, RESULTS, TARGET
-from features import EVAL_LEADS, H, LEADS, QUANTILES, load, targets
+from features import NWP_SOURCES, EVAL_LEADS, H, LEADS, QUANTILES, load, targets
 
 TAU = np.linspace(0.005, 0.995, 100)
 
@@ -97,6 +97,13 @@ def main():
             if (fold, "gfs") in runs:
                 runs[(fold, "official_vs_gfs")] = {**runs[(fold, "gfs")], **runs[(fold, forcing)]}
             del runs[(fold, forcing)]
+    # Forecast-source comparison: each model under every archived NWP forcing, on common issues
+    # ("ridge@ecmwf" etc.). nwp_compare uses GFS + ECMWF IFS; nwp_compare_aifs adds AIFS (shorter record).
+    for fold in {f for f, _ in runs}:
+        for name, srcs in (("nwp_compare", NWP_SOURCES[:2]), ("nwp_compare_aifs", NWP_SOURCES)):
+            if all((fold, s) in runs for s in srcs):
+                common = set.intersection(*(set(runs[(fold, s)]) for s in srcs)) - {"tide", "persist", "damped"}
+                runs[(fold, name)] = {f"{m}@{s}": runs[(fold, s)][m] for s in srcs for m in common}
     for (fold, forcing), files in sorted(runs.items()):
         if forcing.endswith("_val"):
             continue

@@ -239,12 +239,13 @@ def build_raw(df):
     return np.column_stack(cols), raw
 
 
-def future_features_gfs(df, X_all, issue_idx):
-    """Replace the meteorological future columns by GFS-forced filters, continued from each issue's state."""
+def future_features_gfs(df, X_all, issue_idx, src="gfs"):
+    """Replace the meteorological future columns by forecast-forced filters (src = gfs, ecmwf, aifs),
+    continued from each issue's state."""
     from features import gfs_forcing
-    gp = gfs_forcing(df, "gg", "p", issue_idx) - 1013.25
-    gu = gfs_forcing(df, "gg", "u", issue_idx)
-    gv = gfs_forcing(df, "gg", "v", issue_idx)
+    gp = gfs_forcing(df, "gg", "p", issue_idx, src) - 1013.25
+    gu = gfs_forcing(df, "gg", "u", issue_idx, src)
+    gv = gfs_forcing(df, "gg", "v", issue_idx, src)
     s = np.hypot(gu, gv)
     raw = {"p": gp, "tx": s * gu, "ty": s * gv}
     Xf = X_all[issue_idx[:, None] + LEADS[None, :]].copy()  # [n, H, 8]
@@ -277,8 +278,8 @@ def run(df, issue_idx, forcing="perfect", procs=12):
     from features import target_series
     X_all, _ = build_raw(df)
     y = target_series(df)
-    if forcing == "gfs":
-        Xf_all, ok = future_features_gfs(df, X_all, issue_idx)
+    if forcing != "perfect":
+        Xf_all, ok = future_features_gfs(df, X_all, issue_idx, forcing)
     else:
         Xf_all = X_all[issue_idx[:, None] + LEADS[None, :]]
         ok = np.ones(len(issue_idx), bool)

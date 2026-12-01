@@ -3,14 +3,18 @@
 * ERA5 (Open-Meteo archive, models=era5 so the record is homogeneous) at a few
   points around SF, in 4-year chunks, throttled well under the free tier's
   per-minute and per-hour weights.
-* Archived GFS forecasts by lead day (Open-Meteo previous-runs API, 2024+), for a
-  realistic-forcing test.
+* Archived NWP forecasts by lead day (Open-Meteo previous-runs API, 2024+), for a
+  realistic-forcing test: GFS (gfs_global), ECMWF IFS 0.25 deg (ecmwf_ifs025, from ~Mar 2024)
+  and ECMWF AIFS (ecmwf_aifs025_single, from ~Mar 2025).
+* Every Open-Meteo request asks for the nearest *sea* grid cell (cell_selection=sea): the
+  default picks a land cell, which put the Golden Gate point in Marin (GFS) or at
+  Point Reyes (ERA5).
 * NDBC buoys (annual stdmet history files + recent months).
 * USGS daily discharge: Sacramento R. at Freeport (11447650; tidally filtered discharge after Sep 2015),
   San Joaquin R. near Vernalis (11303500).
 * NOAA CPC Oceanic Nino Index.
 
-    python scripts/fetch_met.py era5|gfs|ndbc|flow|oni|all
+    python scripts/fetch_met.py era5|gfs|ecmwf|aifs|ndbc|flow|oni|all
 """
 from __future__ import annotations
 
@@ -40,7 +44,8 @@ def era5(points: list[str] | None = None) -> None:
                 f.with_suffix(".lock").touch()
                 e = date(y2, 12, 31) if y2 < end.year else end
                 params = {"latitude": lat, "longitude": lon, "start_date": f"{y}-01-01", "end_date": e.isoformat(),
-                          "hourly": ",".join(ERA5_VARS), "models": "era5", "wind_speed_unit": "ms", "timezone": "GMT"}
+                          "hourly": ",".join(ERA5_VARS), "models": "era5", "wind_speed_unit": "ms", "timezone": "GMT",
+                          "cell_selection": "sea"}
                 body = http_get(ERA5_URL, params, retries=8, backoff=30)
                 f.write_bytes(body)
                 f.with_suffix(".lock").unlink(missing_ok=True)
@@ -53,14 +58,18 @@ def era5(points: list[str] | None = None) -> None:
 GFS_VARS = ["pressure_msl", "wind_speed_10m", "wind_direction_10m"]
 
 
-def gfs_previous_runs() -> None:
-    """GFS (gfs_global only: gfs_seamless swaps in HRRR for day 1) forecasts valid at each hour, as issued 1..7 days earlier."""
+# Forecast sources: tag -> Open-Meteo model. gfs_global only, since gfs_seamless swaps in HRRR for day 1.
+NWP_MODELS = {"gfs": "gfs_global", "ecmwf": "ecmwf_ifs025", "aifs": "ecmwf_aifs025_single"}
+
+
+def previous_runs(tag: str) -> None:
+    """Forecasts valid at each hour, as issued 1..7 days earlier, at every point."""
     for name, (lat, lon) in ERA5_POINTS.items():
-        _gfs_point(name, lat, lon)
+        _prev_point(tag, name, lat, lon)
 
 
-def _gfs_point(name: str, lat: float, lon: float) -> None:
-    out = RAW / "gfs_prev"
+def _prev_point(tag: str, name: str, lat: float, lon: float) -> None:
+    out = RAW / f"{tag}_prev"
     out.mkdir(parents=True, exist_ok=True)
     hourly = []
     for v in GFS_VARS:
@@ -76,10 +85,11 @@ def _gfs_point(name: str, lat: float, lon: float) -> None:
         f = out / f"{name}_{d:%Y%m}.json"
         if not f.exists() or d2 >= end - timedelta(days=1):
             params = {"latitude": lat, "longitude": lon, "start_date": d.isoformat(), "end_date": d2.isoformat(),
-                      "hourly": ",".join(hourly), "models": "gfs_global", "wind_speed_unit": "ms", "timezone": "GMT"}
+                      "hourly": ",".join(hourly), "models": NWP_MODELS[tag], "wind_speed_unit": "ms", "timezone": "GMT",
+                      "cell_selection": "sea"}
             f.write_bytes(http_get(PREV_URL, params, retries=8, backoff=30))
-            print("gfs", name, d, flush=True)
-            time.sleep(6)
+            print(tag, name, d, flush=True)
+            time.sleep(8)
         d = d2 + timedelta(days=1)
 
 
@@ -146,7 +156,7 @@ if __name__ == "__main__":
     if what == "era5" and len(sys.argv) > 2:  # a subset of points, e.g. to run two fetchers
         era5(sys.argv[2:])
         sys.exit()
-    jobs = {"era5": era5, "gfs": gfs_previous_runs, "ndbc": ndbc, "flow": flow, "oni": oni}
+    jobs = {"era5": era5, **{t: (lambda t=t: previous_runs(t)) for t in NWP_MODELS}, "ndbc": ndbc, "flow": flow, "oni": oni}
     for k, fn in jobs.items():
         if what in (k, "all"):
             try:
