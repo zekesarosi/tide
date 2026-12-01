@@ -105,7 +105,7 @@ def nwp_point(src: str, name: str) -> pd.DataFrame:
         parts.append(df)
     if not parts:
         return pd.DataFrame(index=INDEX)
-    df = pd.concat(parts)
+    df = pd.concat(parts).astype("float64")  # chunks before a model's archive starts are all null
     df = df[~df.index.duplicated()].sort_index().reindex(INDEX)
     out = {}
     for k in range(0, 8):
