@@ -30,7 +30,7 @@ from ml_data import (MET_CH, POINTS, error_library, future_met, gfs_issue_times,
 
 PAST = 72
 SCALE = 0.1  # target units (m)
-DEV = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
+DEV = torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
 
 
 def standardize(x, rows):
