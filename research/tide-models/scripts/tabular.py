@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import os
 import sys
 import time
 
@@ -116,6 +117,9 @@ class Context:
         return np.column_stack(cols), r[tv] - r3[t], ii, jj
 
 
+THREADS = int(os.environ.get("TIDE_THREADS", 14))  # LightGBM threads; lower it on a shared machine
+
+
 def train_issue_sample(df, fold, step=3):
     return issue_times(df, *fold.train, step=step)
 
@@ -141,7 +145,7 @@ def fit_gbm(ctx, fold, aug, lib, seed=0):
         t0 = time.time()
         params = {"objective": "quantile", "alpha": float(q), "learning_rate": 0.05, "num_leaves": 63,
                   "min_data_in_leaf": 300, "feature_fraction": 0.7, "bagging_fraction": 0.7, "bagging_freq": 1,
-                  "lambda_l2": 1.0, "num_threads": 14, "verbose": -1, "seed": seed}
+                  "lambda_l2": 1.0, "num_threads": THREADS, "verbose": -1, "seed": seed}
         b = lgb.train(params, dtr, num_boost_round=1500, valid_sets=[dva],
                       callbacks=[lgb.early_stopping(50, verbose=False)])
         models[float(q)] = b
@@ -156,7 +160,7 @@ def predict_gbm(ctx, models, idx, fut, chunk=1500):
         X, _, ii, jj = ctx.rows(idx[sl], fut[sl])
         r3 = ctx.r3[idx[sl]][ii]
         for k, q in enumerate(QUANTILES):
-            out[sl][ii, jj, k] = models[float(q)].predict(X, num_threads=14) + r3
+            out[sl][ii, jj, k] = models[float(q)].predict(X, num_threads=THREADS) + r3
     return out
 
 
