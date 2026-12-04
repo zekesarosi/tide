@@ -99,6 +99,14 @@ surge drivers (a "Golden Gate model adjustment"), and a step of *How this foreca
   (Config/Secrets.xcconfig; see the example there). The workflow needs Actions enabled
   and `contents: write` for its release upload. It uses Open-Meteo's free tier, so set
   an `OPEN_METEO_API_KEY` repository secret for commercial use.
+* **Scheduling:** GitHub's scheduler drops most cron runs (about one a day gets
+  through), which isn't enough to keep the feed under 12 hours old. Dispatch the workflow
+  every 3 hours from a machine you control as well, e.g. a crontab entry
+  `20 */3 * * * gh workflow run surge-feed.yml -R OWNER/REPO` (with a token that may run
+  workflows). The run that arrives second finds a feed under 2 hours old and skips;
+  dispatch with `-f force=true` to run anyway.
+* **Archive:** each published feed is also committed to the branch `surge-feed-archive`
+  as `archive/YYYY/MM/<issued>.json`, so past forecasts can be scored against the gauge.
 * **Failures:** a failed run leaves the previous file in place. The app stops using a file
   more than 12 hours old, so missing 3 runs in a row means the on-device model.
 * **Retraining:** `research/tide-models` (`run_all.sh`, then `scripts/export_feed_model.py`).
