@@ -31,6 +31,10 @@ public struct OpenMeteoClient: Sendable {
         ], cacheTTL: 1_800)
         ep.credential = .openMeteoAPIKey
         ep.credentialRequired = false
+        // The free tier's quota is per IP, so a shared network can spend it.
+        // A forecast up to a day old beats none (the surge model would fall
+        // back to persistence).
+        ep.staleIfError = 86_400
         return try OpenMeteoDecoding.forcing(from: await api.data(for: ep))
     }
 }

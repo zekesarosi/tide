@@ -22,6 +22,10 @@ public struct DiskResponseCache: Sendable {
     /// refresh drops them but keeps the slow-changing reference data.
     public static let volatileTTL: TimeInterval = 86_400
 
+    /// Expired entries are kept this long, so a failed refresh can fall back
+    /// to the last good response (`Endpoint.staleIfError`).
+    public static let staleGrace: TimeInterval = 2 * 86_400
+
     private static let headerSize = 16
 
     public init(directory: URL) { self.directory = directory }
@@ -36,10 +40,11 @@ public struct DiskResponseCache: Sendable {
         return directory.appendingPathComponent(String(format: "%016llx", hash))
     }
 
-    /// The body stored for `key` if it hasn't expired.
-    public func read(_ key: String, now: Date = Date()) -> Data? {
+    /// The body stored for `key` if it hasn't expired, or expired less than
+    /// `maxStale` ago.
+    public func read(_ key: String, now: Date = Date(), maxStale: TimeInterval = 0) -> Data? {
         guard let data = try? Data(contentsOf: file(for: key)), let h = Self.header(data),
-              h.expires > now.timeIntervalSince1970 else { return nil }
+              h.expires + maxStale > now.timeIntervalSince1970 else { return nil }
         let rest = data.dropFirst(Self.headerSize)
         let keyBytes = Data(key.utf8)
         guard rest.count >= 4 else { return nil }
@@ -61,7 +66,9 @@ public struct DiskResponseCache: Sendable {
         try? out.write(to: file(for: key), options: .atomic)
     }
 
-    /// Delete expired entries, and with `volatileOnly` every short-lived one.
+    /// Delete entries expired more than `staleGrace` ago. With `volatileOnly`
+    /// (a manual refresh), expire every short-lived one now instead: it is
+    /// fetched again, but still there to fall back to if that fetch fails.
     public func prune(volatileOnly: Bool = false, now: Date = Date()) {
         let fm = FileManager.default
         guard let names = try? fm.contentsOfDirectory(atPath: directory.path) else { return }
@@ -71,8 +78,12 @@ public struct DiskResponseCache: Sendable {
             let head = (try? handle.read(upToCount: Self.headerSize)) ?? Data()
             try? handle.close()
             guard let h = Self.header(head) else { try? fm.removeItem(at: url); continue }
-            if h.expires <= now.timeIntervalSince1970 || (volatileOnly && h.ttl < Self.volatileTTL) {
+            if h.expires + Self.staleGrace <= now.timeIntervalSince1970 {
                 try? fm.removeItem(at: url)
+            } else if volatileOnly && h.ttl < Self.volatileTTL && h.expires > now.timeIntervalSince1970,
+                      let handle = try? FileHandle(forWritingTo: url) {
+                withUnsafeBytes(of: now.timeIntervalSince1970.bitPattern.littleEndian) { try? handle.write(contentsOf: Data($0)) }
+                try? handle.close()
             }
         }
     }

@@ -69,6 +69,9 @@ public struct Endpoint: Sendable {
     public var headers: [String: String]
     /// How long a successful response may be served from cache.
     public var cacheTTL: TimeInterval
+    /// If a fetch fails, serve the last good response from the disk cache if
+    /// it expired less than this long ago (at most `DiskResponseCache.staleGrace`).
+    public var staleIfError: TimeInterval = 0
     /// Attach the source's credential (if the source uses one).
     public var credential: CredentialKey?
     public var credentialRequired: Bool
@@ -159,7 +162,16 @@ public actor APIClient {
         let task = Task { try await self.perform(request, source: endpoint.source) }
         inFlight[key] = task
         defer { inFlight[key] = nil }
-        let data = try await Self.awaitCancellable(task)
+        let data: Data
+        do {
+            data = try await Self.awaitCancellable(task)
+        } catch let error as APIError {
+            guard endpoint.staleIfError > 0, let stale = diskCache?.read(key, maxStale: endpoint.staleIfError) else { throw error }
+            // Serve it for a few minutes before asking again, so refreshes
+            // don't each wait out the provider's failure.
+            cache[key] = (Date().addingTimeInterval(min(endpoint.cacheTTL, 300)), endpoint.cacheTTL, stale)
+            return stale
+        }
         if endpoint.cacheTTL > 0 {
             if cache.count > 200 {
                 let now = Date()
@@ -245,7 +257,9 @@ public actor APIClient {
                     throw APIError.unauthorized(source: source)
                 case 429, 500..<600:
                     let retryAfter = response.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
-                    if attempt < maxAttempts {
+                    // A daily quota (Open-Meteo's free tier) won't lift in seconds.
+                    let quotaSpent = response.statusCode == 429 && Self.snippet(data).localizedCaseInsensitiveContains("daily")
+                    if attempt < maxAttempts && !quotaSpent {
                         try await backoff(attempt: attempt, retryAfter: retryAfter)
                         continue
                     }

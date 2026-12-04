@@ -48,8 +48,28 @@ final class SharedCacheTests: XCTestCase {
         XCTAssertEqual(disk.read("w", now: now + 60).map { String(decoding: $0, as: UTF8.self) }, "weather")
         XCTAssertNil(disk.read("w", now: now + 1_801))
         disk.prune(volatileOnly: true, now: now)
-        XCTAssertNil(disk.read("w", now: now))
+        XCTAssertNil(disk.read("w", now: now + 1))
+        XCTAssertNotNil(disk.read("w", now: now + 1, maxStale: 3_600))  // kept to fall back to
         XCTAssertNotNil(disk.read("s", now: now))
+        disk.prune(now: now + DiskResponseCache.staleGrace + 1)
+        XCTAssertNil(disk.read("w", now: now, maxStale: .infinity))
+    }
+
+    /// A failed fetch falls back to the last good response, within `staleIfError`.
+    func testStaleResponseServedWhenFetchFails() async throws {
+        let disk = DiskResponseCache(directory: dir)
+        var ep = try Endpoint.build(.openMeteo, "https://example.com/forcing.json", cacheTTL: 1_800)
+        ep.staleIfError = 86_400
+        _ = try await client(MockTransport([(200, Data("weather".utf8), [:])]), disk: disk).data(for: ep)
+        disk.prune(volatileOnly: true)  // a manual refresh expires it
+        let body = try await client(MockTransport([(429, Data("limit".utf8), [:])]), disk: disk).data(for: ep)
+        XCTAssertEqual(String(decoding: body, as: UTF8.self), "weather")
+
+        ep.staleIfError = 0
+        do {
+            _ = try await client(MockTransport([(429, Data("limit".utf8), [:])]), disk: disk).data(for: ep)
+            XCTFail("expected the failure without staleIfError")
+        } catch APIError.rateLimited {}
     }
 
     /// A refresh fetches only the tail since the stored record, and the

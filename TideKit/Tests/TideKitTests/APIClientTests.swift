@@ -27,6 +27,15 @@ final class APIClientTests: XCTestCase {
         APIClient(identity: identity, credentials: InMemoryCredentialStore(secrets), transport: t, maxAttempts: 3, baseBackoff: 0.01, hostSpacing: [:])
     }
 
+    /// A spent daily quota isn't retried: it won't lift in seconds.
+    func testDailyQuotaIsNotRetried() async throws {
+        let body = Data(#"{"reason":"Daily API request limit exceeded. Please try again tomorrow.","error":true}"#.utf8)
+        let t = MockTransport([(429, body, [:]), (200, Data(), [:])])
+        let ep = try Endpoint.build(.openMeteo, "https://example.com/forecast")
+        do { _ = try await client(t).data(for: ep); XCTFail("expected rate limiting") } catch APIError.rateLimited {}
+        XCTAssertEqual(t.requests.count, 1)
+    }
+
     func testIdentifyingUserAgentAndCoopsApplication() async throws {
         let t = MockTransport([(200, Data(), [:])])
         let api = client(t)
