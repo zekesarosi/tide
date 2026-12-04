@@ -6,6 +6,7 @@ import TideKit
 //        tide-cli basis <start> <hours> <step s> <M2,S2,...> <out.csv>   (harmonic basis for offline analysis)
 //        tide-cli bay-point <lat> <lon> [hours]   (SF Bay mesh model at a point; $TIDEMESH or App/Resources/Bay/sfbay.tidemesh)
 // Env:   TIDE_CONTACT (required by api.weather.gov), OPEN_METEO_API_KEY, UK_ADMIRALTY_KEY,
+//        TIDE_SURGE_FEED_URL (the Golden Gate surge feed, as in the app),
 //        TIDE_JSON=<path>: also write the station forecast there (total series, events, hourly surge)
 
 let args = CommandLine.arguments.dropFirst()
@@ -26,7 +27,8 @@ let identity = AppIdentity(appName: "TideForecastCLI", version: "0.1", contact: 
 var secrets: [CredentialKey: String] = [:]
 if let k = env["OPEN_METEO_API_KEY"] { secrets[.openMeteoAPIKey] = k }
 if let k = env["UK_ADMIRALTY_KEY"] { secrets[.ukAdmiraltySubscriptionKey] = k }
-let service = ForecastService(api: APIClient(identity: identity, credentials: InMemoryCredentialStore(secrets)))
+let service = ForecastService(api: APIClient(identity: identity, credentials: InMemoryCredentialStore(secrets)),
+                             surgeFeedURL: env["TIDE_SURGE_FEED_URL"].flatMap(URL.init(string:)))
 
 if query.lowercased() == "bay" {
     await runBay(api: service.api)
