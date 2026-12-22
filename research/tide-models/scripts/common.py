@@ -89,7 +89,7 @@ def http_get(url: str, params: dict | None = None, retries: int = 5, timeout: in
             except Exception:
                 pass
             last = e
-            if e.code == 404:
+            if e.code == 404 or (e.code == 429 and "Daily" in str(e.msg)):  # a spent daily quota won't clear in minutes
                 raise
             wait = backoff * (attempt + 1) * (6 if e.code == 429 else 1)
             time.sleep(wait)

@@ -1,0 +1,50 @@
+# Shared backend
+
+Builds the data that the tide app and the Presto displays can't work out for themselves, and publishes it as plain files.
+There is no API server: clients read files, so they keep working when a job fails, just with an older file.
+
+One scheduler entry runs `run.py tick` every 15 minutes. It compares what is published with what should be, and runs what
+is due, so a missed tick is made up at the next one. That is the main difference from GitHub's scheduler, which dropped runs.
+
+| File | For | Made |
+|---|---|---|
+| `v1/tide/surge-feed.json` | tide app, `TIDE_SURGE_FEED_URL` ([format](../docs/SURGE_FEED.md)) | every 3 h |
+| `v1/tide/sfbay.residual.deflate` | tide app, `TIDE_BAY_LIVE_URL` ([format](../docs/SFBAY.md)) | each NOAA SFBOFS run, 4 a day |
+| `v1/weather/ar.bin`, `ar.json` | atmospheric river map and coast forecast (`jobs/ar.py`) | each GFS run, 4 a day |
+| `v1/weather/alpine-forecast.json` | Alpine Meadows / Palisades hourly forecast, snow level (`jobs/sierra.py`) | hourly |
+| `v1/weather/alpine-stations.json` | ridge and base readings, last 24 h (`jobs/stations.py`) | hourly |
+| `v1/status.json` | when each was made, and `late` if it is overdue | after each run |
+| `archive/...` | every surge, river and Alpine forecast issued, and all station readings, for scoring and correction | |
+
+Formats are described at the top of each job. A change that breaks a reader goes under `v2/`, with `v1/` kept going.
+
+## Deploy to Google Cloud
+```sh
+gcloud auth login
+backend/deploy.sh PROJECT_ID          # a project with billing on; run it again to update
+```
+Everything published is public and needs no key to read. Nothing secret is stored; the image holds tracked files only.
+To stop it: `gcloud scheduler jobs pause tide-backend-tick --location us-west1 --project PROJECT_ID`.
+
+It isn't tied to Google: on any Linux machine with Docker, a cron line does the same, with a web server on the folder:
+`*/15 * * * * flock -n /tmp/tide-backend docker run --rm -v /srv/feeds:/data tide-backend`
+
+## Moving the tide app over
+Leave both GitHub workflows running. Point the two URLs in `Config/Secrets.xcconfig` here, and compare for a week or two.
+Installed builds keep reading the GitHub releases, so those must stay alive until no one uses an older build.
+
+## Good to know
+- **Open-Meteo** (surge only) limits its free tier by address, and cloud addresses are shared. When our run fails, the
+  GitHub copy is published if it is newer. For a dependable, or commercial, feed, get a key and store it in Secret Manager
+  as `OPEN_METEO_API_KEY` before deploying.
+- **When something breaks:** the job's execution fails and the cause is in its log. No alert is set up yet.
+- The river categories are our estimate from one model with 6-hourly steps, not an official forecast.
+
+## Add a job, test
+Add `jobs/NAME.py` with a `build(store, now)` returning `({path: bytes}, data time)`, and list it in `jobs/__init__.py`.
+Raise on anything doubtful: the last good file then stays.
+```sh
+pip install -r backend/requirements.txt
+python3 -m unittest discover backend/test
+python3 backend/run.py run ar --store out/      # one job, live, into a folder
+```
