@@ -19,10 +19,11 @@ is due, so a missed tick is made up at the next one. That is the main difference
 Formats are described at the top of each job. A change that breaks a reader goes under `v2/`, with `v1/` kept going.
 
 ## Deploy to Google Cloud
+First time, in [Cloud Shell](https://shell.cloud.google.com) (in the browser, already signed in):
 ```sh
-gcloud auth login
-backend/deploy.sh PROJECT_ID          # a project with billing on; run it again to update
+git clone https://github.com/zekesarosi/tide && cd tide && backend/setup.sh     # makes the project, then deploys
 ```
+Later, to update: `backend/deploy.sh PROJECT_ID`. It needs gcloud, signed in, and billing on for the project.
 Everything published is public and needs no key to read. Nothing secret is stored; the image holds tracked files only.
 To stop it: `gcloud scheduler jobs pause tide-backend-tick --location us-west1 --project PROJECT_ID`.
 

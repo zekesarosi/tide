@@ -2,26 +2,46 @@
 # Set up or update the backend in your Google Cloud project. Safe to run again: it updates what is there.
 #   backend/deploy.sh PROJECT_ID [REGION]          needs gcloud, signed in, and billing on for the project
 # Makes: a public-read bucket PROJECT_ID-feeds, a container job "tide-backend", a scheduler entry that starts it every
-# 15 minutes, and two service accounts: one may write to the bucket, the other may only start the job.
+# 15 minutes, and three service accounts: one may write to the bucket, one may only start the job, one builds the image.
 # Commercial Open-Meteo use: put the key in Secret Manager as OPEN_METEO_API_KEY first, and it is passed to the job.
 set -euo pipefail
 P="${1:?project id}" R="${2:-us-west1}" HERE="$(cd "$(dirname "$0")" && pwd)"
 B="$P-feeds" IMG="$R-docker.pkg.dev/$P/backend/tide-backend:$(date +%Y%m%d-%H%M%S)"
 RUNNER="tide-backend@$P.iam.gserviceaccount.com" STARTER="tide-backend-start@$P.iam.gserviceaccount.com"
+BUILDER="tide-backend-build@$P.iam.gserviceaccount.com"
 g() { gcloud --quiet --project "$P" "$@"; }
+retry() {       # a new API or account takes up to a minute or two to be known everywhere
+    for i in 1 2 3 4 5 6; do
+        if "$@" >/tmp/tide-deploy.log 2>&1; then return 0; fi
+        echo "  not ready yet, trying again ($i)"; sleep 15
+    done
+    cat /tmp/tide-deploy.log >&2; return 1
+}
 
+echo "1/5 Turning on the services"
 g services enable run.googleapis.com cloudbuild.googleapis.com cloudscheduler.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com
-g artifacts repositories describe backend --location "$R" >/dev/null 2>&1 || g artifacts repositories create backend --repository-format docker --location "$R"
-g storage buckets describe "gs://$B" >/dev/null 2>&1 || g storage buckets create "gs://$B" --location "$R" --uniform-bucket-level-access
-for a in tide-backend tide-backend-start; do
-    g iam service-accounts describe "$a@$P.iam.gserviceaccount.com" >/dev/null 2>&1 || { g iam service-accounts create "$a"; sleep 10; }
+echo "2/5 Storage and accounts"
+g artifacts repositories describe backend --location "$R" >/dev/null 2>&1 || retry g artifacts repositories create backend --repository-format docker --location "$R"
+g storage buckets describe "gs://$B" >/dev/null 2>&1 || retry g storage buckets create "gs://$B" --location "$R" --uniform-bucket-level-access
+for a in tide-backend tide-backend-start tide-backend-build; do
+    g iam service-accounts describe "$a@$P.iam.gserviceaccount.com" >/dev/null 2>&1 || retry g iam service-accounts create "$a"
 done
-g storage buckets add-iam-policy-binding "gs://$B" --member "serviceAccount:$RUNNER" --role roles/storage.objectAdmin >/dev/null
-g storage buckets add-iam-policy-binding "gs://$B" --member allUsers --role roles/storage.legacyObjectReader >/dev/null   # read a file, not list them
+retry g storage buckets add-iam-policy-binding "gs://$B" --member "serviceAccount:$RUNNER" --role roles/storage.objectAdmin
+retry g storage buckets add-iam-policy-binding "gs://$B" --member allUsers --role roles/storage.legacyObjectReader   # read a file, not list them
+retry g projects add-iam-policy-binding "$P" --member "serviceAccount:$BUILDER" --role roles/cloudbuild.builds.builder --condition None
 
+echo "3/5 Building the container (5 to 10 minutes)"
 ctx="$(mktemp -d)"; trap 'rm -rf "$ctx"' EXIT
 "$HERE/context.sh" "$ctx"
-g builds submit "$ctx" --tag "$IMG" --timeout 30m
+cat >"$ctx/cloudbuild.yaml" <<Y
+steps: [{name: gcr.io/cloud-builders/docker, args: [build, -t, "$IMG", .]}]
+images: ["$IMG"]
+serviceAccount: projects/$P/serviceAccounts/$BUILDER
+options: {logging: CLOUD_LOGGING_ONLY}
+timeout: 1800s
+Y
+g builds submit "$ctx" --config "$ctx/cloudbuild.yaml"
+echo "4/5 The job and its schedule"
 
 secret=()
 if g secrets describe OPEN_METEO_API_KEY >/dev/null 2>&1; then
@@ -31,10 +51,18 @@ fi
 # No retries, and a limit just under the 15 minutes between ticks: two never run at once, and the next tick is the retry.
 g run jobs deploy tide-backend --image "$IMG" --region "$R" --service-account "$RUNNER" --cpu 1 --memory 2Gi \
     --task-timeout 14m --max-retries 0 --set-env-vars "STORE=gs://$B" ${secret[@]+"${secret[@]}"}
-g run jobs add-iam-policy-binding tide-backend --region "$R" --member "serviceAccount:$STARTER" --role roles/run.invoker >/dev/null
+retry g run jobs add-iam-policy-binding tide-backend --region "$R" --member "serviceAccount:$STARTER" --role roles/run.invoker
 s=(--location "$R" --schedule "*/15 * * * *" --http-method POST --oauth-service-account-email "$STARTER"
    --uri "https://run.googleapis.com/v2/projects/$P/locations/$R/jobs/tide-backend:run")
 if g scheduler jobs describe tide-backend-tick --location "$R" >/dev/null 2>&1; then g scheduler jobs update http tide-backend-tick "${s[@]}"
 else g scheduler jobs create http tide-backend-tick "${s[@]}"; fi
-g run jobs execute tide-backend --region "$R"
-echo "Feeds: https://storage.googleapis.com/$B/v1/status.json"
+echo "5/5 First run (up to 5 minutes)"
+g run jobs execute tide-backend --region "$R" --wait || echo "The first run reported a problem; the table below shows which feed."
+U="https://storage.googleapis.com/$B"
+curl -fsS "$U/v1/status.json" | python3 -c '
+import json, sys
+print()
+for name, j in json.load(sys.stdin)["jobs"].items():
+    print("  %-9s %s" % (name, "ok, data from " + j["data"] if j["made"] and not j["late"] else "NOT PUBLISHED YET"))'
+echo
+echo "Feeds are at $U/v1/   (status: $U/v1/status.json)"
