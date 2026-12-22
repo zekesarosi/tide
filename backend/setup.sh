@@ -25,7 +25,8 @@ fi
 BILL="${list%%$'\t'*}" BNAME="${list#*$'\t'}"
 
 P="${1:-}" new=
-if [ -z "$P" ]; then P="tide-backend-$(tr -dc a-z0-9 </dev/urandom | head -c 6 || true)"; new=1; fi
+if [ -z "$P" ]; then P="tide-backend-$(python3 -c 'import secrets; print(secrets.token_hex(3))')"; new=1; fi
+[[ "$P" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]] || { echo "Not a valid project id: $P"; exit 1; }
 echo
 echo "This will:"
 [ -z "$new" ] || echo "  - create the project $P"
