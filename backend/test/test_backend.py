@@ -3,7 +3,7 @@ import json, os, struct, subprocess, sys, tempfile, threading, unittest, urllib.
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import run, store                                       # noqa: E402
-from jobs import ar, bay, forecast, scores, sierra, stations, surge              # noqa: E402
+from jobs import ar, bay, forecast, places, scores, stations, surge              # noqa: E402
 from jobs.base import Job                               # noqa: E402
 
 H = 3600
@@ -123,18 +123,20 @@ class Weather(unittest.TestCase):
         self.assertAlmostEqual(v[0, 0], 0.01 * 5 * 70000 / 9.80665, places=3)
         self.assertLess(ar.ivt(one * 0.01, one * 3, one * 4, np.array([[70000.0, 7e4]]))[0, 0], v[0, 0])
 
-    def test_scale(self):
-        cat = lambda s: [(e["cat"], e["hours"], e["open"]) for e in ar.scale(s)]
-        self.assertEqual(cat([0, 300, 300, 0]), [])                             # weak and short: not on the scale
-        self.assertEqual(cat([0] + [600] * 4 + [0]), [(2, 24, False)])
-        self.assertEqual(cat([0] + [600] * 3 + [0]), [(1, 18, False)])
-        self.assertEqual(cat([800] * 8 + [0]), [(4, 48, False)])
-        self.assertEqual(cat([0] + [1300] * 9), [(5, 54, True)])
+    def test_nbm_fields(self):
+        rows = ["TMP:2 m above ground:6 hour fcst:", "TMP:2 m above ground:6 hour fcst:ens std dev", "WIND:10 m above ground:6 hour fcst:",
+                "GUST:10 m above ground:6 hour fcst:", "SNOWLVL:0 m above mean sea level:6 hour fcst:", "APCP:surface:5-6 hour acc fcst:",
+                "APCP:surface:0-6 hour acc fcst:prob >0.254:prob fcst 255/255", "APCP:surface:0-6 hour acc fcst:", "ASNOW:surface:0-6 hour acc fcst:"]
+        idx = "\n".join(f"{i + 1}:{i * 100}:d=2026122300:{r}" for i, r in enumerate(rows))
+        self.assertEqual(places.pick(idx, 6), {"temp": (0, 99), "wind": (200, 299), "gust": (300, 399), "snow_level": (400, 499),
+                                               "pop": (600, 699), "rain": (700, 799), "snow": (800, "")})
+        self.assertEqual(places.pick(idx.replace("0-6 hour", "4-5 day").replace("6 hour", "120 hour").replace("4-5 day", "114-120 hour"), 120)["rain"], (700, 799))
+        with self.assertRaises(ValueError):
+            places.pick("\n".join(idx.splitlines()[1:]), 6)
 
-    def test_grid_hours(self):
-        self.assertEqual(sierra.span("1970-01-02T00:00:00+00:00/P1DT6H"), (86400, 30))
-        h = sierra.hourly([{"validTime": "1970-01-01T22:00:00+00:00/PT3H", "value": 0}, {"validTime": "1970-01-02T01:00:00+00:00/PT2H", "value": None}], 86400, lambda v: v + 7)
-        self.assertEqual(h[:4], [7, None, None, None])
+    def test_nbm_rows_run_both_ways(self):
+        self.assertEqual([places.unfold(i, 4, 1) for i in range(12)], [0, 1, 2, 3, 7, 6, 5, 4, 8, 9, 10, 11])
+        self.assertEqual(places.unfold(5, 4, 0), 5)
 
     def test_station_log_only_grows_once(self):
         def feature(sid, t):

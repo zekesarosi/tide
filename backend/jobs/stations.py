@@ -1,5 +1,5 @@
-"""Log of the ridgetop and base stations at Alpine Meadows / Palisades. NWS keeps only about a week, and correcting the
-forecast there needs a season of readings beside the forecasts of the time (sierra.py archives those). One JSON line per
+"""Log of the ridgetop and base stations at Alpine Meadows / Palisades. NWS keeps only about a week; the log
+lets us score the forecasts of the time (places.py archives those). One JSON line per
 reading, one file per month: {"id","t","temp" °F,"wind","gust" mph,"dir","rh"}, null where the station sent nothing."""
 import json, time
 from datetime import datetime

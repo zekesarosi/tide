@@ -44,7 +44,7 @@ jobs:
       - name: Unit tests
         run: docker run --rm --network none --entrypoint python tide-backend -m unittest discover backend/test
       - name: Run the jobs on live data, with the memory they get in the cloud
-        run: docker run --rm --memory 2g --tmpfs /data:mode=1777 tide-backend run stations sierra ar bay forecast scores
+        run: docker run --rm --memory 2g --tmpfs /data:mode=1777 tide-backend run stations places ar bay forecast scores
       - name: Keep the image for the deploy
         if: github.event_name != 'pull_request' && github.repository == 'zekesarosi/tide'
         run: docker save tide-backend | gzip -1 > image.tgz

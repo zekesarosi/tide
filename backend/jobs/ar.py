@@ -2,8 +2,8 @@
 
 v1/weather/ar.bin (little endian): "ARG1", u16 columns, u16 rows, u16 steps, u16 hours per step, f32 west lon, f32 north
 lat, f32 degrees per cell, f32 IVT per count, u32 unix time of step 0; then zlib of rows from north to south, one byte a
-cell, step after step. v1/weather/ar.json: IVT series and our estimate of the AR scale (Ralph et al. 2019) at coast points.
-One model run, 6-hourly: an estimate, not an official AR forecast."""
+cell, step after step. v1/weather/ar.json: IVT series at coast points.
+GFS publishes humidity and wind by level but not IVT, so this is their standard sum; no category or event is derived."""
 import json, struct, time, zlib
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
@@ -83,26 +83,6 @@ def step(cycle, h):
     return ivt(q, u, v, f["PRES", "surface"])
 
 
-def scale(series, step_h=STEP_H):
-    """AR events in an IVT series: runs at or over 250 that reach category 1-5. A run that touches the end of the
-    forecast is `open`: it may last longer, so it could end up higher."""
-    out, i = [], 0
-    while i < len(series):
-        if series[i] < 250:
-            i += 1
-            continue
-        j = i
-        while j < len(series) and series[j] >= 250:
-            j += 1
-        hours, top = (j - i) * step_h, max(series[i:j])
-        cat = min(5, int(top // 250) if top < 1250 else 5)
-        cat = min(5, cat + (hours >= 48) - (hours < 24))
-        if cat > 0:
-            out.append({"from_h": i * step_h, "hours": hours, "peak": round(top), "cat": cat, "open": j == len(series)})
-        i = j
-    return out
-
-
 def build(store, now):
     c = newest(now)
     hours = range(0, LAST_H + 1, STEP_H)
@@ -116,7 +96,7 @@ def build(store, now):
     pts = {}
     for name, (la, lo) in COAST.items():
         s = [round(float(x)) for x in g[:, NORTH - la, lo - WEST]]
-        pts[name] = {"lat": la, "lon": lo, "ivt": s, "ar": scale(s)}
+        pts[name] = {"lat": la, "lon": lo, "ivt": s}
     js = json.dumps({"model": "GFS", "run": c, "step_h": STEP_H, "points": pts}, separators=(",", ":")).encode()
     return {"v1/weather/ar.bin": body, "v1/weather/ar.json": js,
             time.strftime("archive/weather/ar/%Y/%m/%dT%HZ.json", time.gmtime(c)): js}, c
