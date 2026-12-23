@@ -33,7 +33,7 @@ def get(url, headers=None, tries=3, timeout=40):
 
 
 def get_json(url):
-    return json.loads(get(url, {"Accept": "application/geo+json"}))
+    return json.loads(get(url, {"Accept": "application/geo+json, application/json"}))
 
 
 def script(args, cwd, timeout=540):

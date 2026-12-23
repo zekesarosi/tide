@@ -11,8 +11,10 @@ from .base import Job, get
 S3 = "https://noaa-nbm-grib2-pds.s3.amazonaws.com/"
 LAST_H = 120
 PLACES = {"Ward ridge": (39.150, -120.250), "Siberia ridge": (39.180, -120.270), "Alpine Meadows base": (39.164, -120.239),
-          "Truckee": (39.320, -120.140), "Middle Peak": (37.930, -122.590), "Mill Valley": (37.906, -122.545),
-          "San Rafael": (37.974, -122.531), "Novato": (38.107, -122.570), "Stinson Beach": (37.900, -122.644)}
+          "Page Meadows": (39.151, -120.190),
+          "Truckee": (39.320, -120.140), "Middle Peak": (37.930, -122.590),
+          "Mill Valley": (37.906, -122.545), "San Rafael": (37.974, -122.531),
+          "Novato": (38.107, -122.570), "Stinson Beach": (37.900, -122.644)}
 F, MPH, FT = (lambda v: round(v * 1.8 - 459.67)), (lambda v: round(v * 2.236936)), (lambda v: round(v * 3.28084))
 NOW = {("TMP", "2 m above ground"): ("temp", F), ("WIND", "10 m above ground"): ("wind", MPH), ("GUST", "10 m above ground"): ("gust", MPH),
        ("SNOWLVL", "0 m above mean sea level"): ("snow_level", FT)}

@@ -144,7 +144,10 @@ class Weather(unittest.TestCase):
             return {"properties": {"stationId": sid, "timestamp": "2026-12-22T%02d:00:00+00:00" % t, "temperature": v, "windGust": {"value": None}}}
         old, now = stations.get_json, 1797979000 
         try:
-            stations.get_json = lambda url: {"features": [feature(url.split("/")[4], t) for t in (20, 21)]}
+            snow = [{"stationTriplet": "848:CA:SNTL", "data": [
+                {"stationElement": {"elementCode": "TOBS"}, "values": [{"date": "2026-12-22 13:00", "value": 20.5}, {"date": "2026-12-22 14:00"}]},
+                {"stationElement": {"elementCode": "SNWD"}, "values": [{"date": "2026-12-22 13:00", "value": 32}, {"date": "2026-12-22 14:00", "value": 33}]}]}]
+            stations.get_json = lambda url: snow if "awdb" in url else {"features": [feature(url.split("/")[4], t) for t in (20, 21)]}
             with tempfile.TemporaryDirectory() as d:
                 s = store.Folder(d)
                 for _ in range(2):
@@ -152,7 +155,8 @@ class Weather(unittest.TestCase):
                     for p, b in files.items():
                         s.put(p, b)
                 log = s.get("archive/weather/stations/2026-12.jsonl").splitlines()
-                self.assertEqual((len(log), json.loads(log[0])["temp"], json.loads(log[0])["gust"]), (6, 50.0, None))
+                self.assertEqual((len(log), json.loads(log[0])["temp"], json.loads(log[0])["gust"]), (8, 50.0, None))
+                self.assertEqual(json.loads(files["v1/weather/alpine-stations.json"])["snow"]["SNTL848"], [[1797973200, 20.5, 32], [1797976800, None, 33]])
                 self.assertEqual(list(files), ["v1/weather/alpine-stations.json"])      # nothing new: log not rewritten
         finally:
             stations.get_json = old
