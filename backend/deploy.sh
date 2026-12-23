@@ -31,7 +31,7 @@ retry g storage buckets add-iam-policy-binding "gs://$B" --member allUsers --rol
 retry g projects add-iam-policy-binding "$P" --member "serviceAccount:$BUILDER" --role roles/cloudbuild.builds.builder --condition None
 
 echo "3/5 Building the container (5 to 10 minutes)"
-ctx="$(mktemp -d)"; trap 'rm -rf "$ctx"' EXIT
+ctx="$(mktemp -d)"; trap 'rm -rf "$ctx" "${log:-}"' EXIT
 "$HERE/context.sh" "$ctx"
 cat >"$ctx/cloudbuild.yaml" <<Y
 steps: [{name: gcr.io/cloud-builders/docker, args: [build, -t, "$IMG", .]}]
@@ -40,7 +40,19 @@ serviceAccount: projects/$P/serviceAccounts/$BUILDER
 options: {logging: CLOUD_LOGGING_ONLY}
 timeout: 1800s
 Y
-g builds submit "$ctx" --config "$ctx/cloudbuild.yaml"
+log="$(mktemp)" built=
+for i in 1 2 3 4 5 6; do
+    if g builds submit "$ctx" --config "$ctx/cloudbuild.yaml" 2>&1 | tee "$log"; then built=1; break; fi
+    # Refused before it started: usually accounts made a minute ago that Google doesn't know everywhere yet. A build that
+    # ran and failed is a real error.
+    grep -qE "PERMISSION_DENIED|NOT_FOUND|does not have permission|does not exist" "$log" || exit 1
+    [ "$i" = 6 ] || { echo "Google isn't ready to build yet. Trying again in 40 seconds ($i of 5)"; sleep 40; }
+done
+if [ -z "$built" ]; then
+    echo "Google still refuses to build here. Setting up everything else; GitHub will build it instead."
+    IMG=us-docker.pkg.dev/cloudrun/container/job       # Google's sample job, until GitHub deploys ours
+    if old="$(g run jobs describe tide-backend --region "$R" --format 'value(spec.template.spec.template.spec.containers[0].image)' 2>/dev/null)" && [ -n "$old" ]; then IMG="$old"; fi
+fi
 echo "4/5 The job and its schedule"
 
 secret=()
@@ -56,6 +68,11 @@ s=(--location "$R" --schedule "*/15 * * * *" --http-method POST --oauth-service-
    --uri "https://run.googleapis.com/v2/projects/$P/locations/$R/jobs/tide-backend:run")
 if g scheduler jobs describe tide-backend-tick --location "$R" >/dev/null 2>&1; then g scheduler jobs update http tide-backend-tick "${s[@]}"
 else g scheduler jobs create http tide-backend-tick "${s[@]}"; fi
+if [ -z "$built" ]; then
+    echo
+    echo "Everything is ready except the program itself. Now run: backend/connect-github.sh $P"
+    exit 0
+fi
 echo "5/5 First run (up to 5 minutes)"
 g run jobs execute tide-backend --region "$R" --wait || echo "The first run reported a problem; the table below shows which feed."
 U="https://storage.googleapis.com/$B"

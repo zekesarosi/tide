@@ -23,7 +23,9 @@ First time, in [Cloud Shell](https://shell.cloud.google.com) (in the browser, al
 ```sh
 git clone https://github.com/zekesarosi/tide && cd tide && backend/setup.sh     # makes the project, then deploys
 ```
-Later, to update: `backend/deploy.sh PROJECT_ID`. It needs gcloud, signed in, and billing on for the project.
+Then, once, `backend/connect-github.sh`: from then on `.github/workflows/backend.yml` tests every change to the backend and
+deploys it on push to `main` or a `claude/` branch (the last push wins). GitHub holds no Google key; the script's header
+says exactly what Google accepts. `backend/deploy.sh PROJECT_ID` is still how to change the schedule, storage or accounts.
 Everything published is public and needs no key to read. Nothing secret is stored; the image holds tracked files only.
 To stop it: `gcloud scheduler jobs pause tide-backend-tick --location us-west1 --project PROJECT_ID`.
 
