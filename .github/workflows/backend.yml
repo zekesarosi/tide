@@ -1,7 +1,8 @@
 # Tests the shared backend (backend/README.md) and, on main and claude/ branches, deploys it to Google Cloud.
 #
 # No Google key is stored: Google trusts this repository's pushes to those branches from this very file, and hands out a
-# login that lasts minutes. backend/connect-github.sh sets that up and the repository variables used here (not secrets).
+# login that lasts minutes. backend/connect-github.sh sets that up, and says what to put here.
+# The project and provider names below are not secrets.
 # Renaming this file, or deploying from other branches, needs that script changed and run again.
 # These logs are public: don't print anything private.
 name: Backend
@@ -45,10 +46,10 @@ jobs:
       - name: Run the jobs on live data, with the memory they get in the cloud
         run: docker run --rm --memory 2g --tmpfs /data:mode=1777 tide-backend run stations sierra ar bay
       - name: Keep the image for the deploy
-        if: github.event_name != 'pull_request' && vars.GCP_PROJECT != ''
+        if: github.event_name != 'pull_request' && github.repository == 'zekesarosi/tide'
         run: docker save tide-backend | gzip -1 > image.tgz
       - uses: actions/upload-artifact@v4
-        if: github.event_name != 'pull_request' && vars.GCP_PROJECT != ''
+        if: github.event_name != 'pull_request' && github.repository == 'zekesarosi/tide'
         with:
           name: image
           path: image.tgz
@@ -58,7 +59,7 @@ jobs:
   deploy:
     name: Deploy
     needs: build
-    if: github.event_name != 'pull_request' && vars.GCP_PROJECT != ''
+    if: github.event_name != 'pull_request' && github.repository == 'zekesarosi/tide'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     concurrency:
@@ -67,16 +68,16 @@ jobs:
     permissions:
       id-token: write
     env:
-      P: ${{ vars.GCP_PROJECT }}
-      R: ${{ vars.GCP_REGION }}
+      P: tide-backend-466e71
+      R: us-west1
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: image
       - uses: google-github-actions/auth@v3
         with:
-          workload_identity_provider: ${{ vars.GCP_IDENTITY_PROVIDER }}
-          service_account: tide-backend-deploy@${{ vars.GCP_PROJECT }}.iam.gserviceaccount.com
+          workload_identity_provider: projects/585574714137/locations/global/workloadIdentityPools/github/providers/tide
+          service_account: tide-backend-deploy@tide-backend-466e71.iam.gserviceaccount.com
       - uses: google-github-actions/setup-gcloud@v3
       - name: Push the image and point the job at it
         run: |

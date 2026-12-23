@@ -54,13 +54,14 @@ echo '[{"name":"keep","action":{"type":"Keep"},"mostRecentVersions":{"keepCount"
 {"name":"old","action":{"type":"Delete"},"condition":{"tagState":"any","olderThan":"2d"}}]' >"$pol"
 retry g artifacts repositories set-cleanup-policies backend --location "$R" --policy "$pol" --no-dry-run
 
-echo "3/3 Telling GitHub where to deploy"
-vars="GCP_PROJECT=$P GCP_REGION=$R GCP_IDENTITY_PROVIDER=$POOL/providers/tide"
-set_all() { for v in $vars; do gh variable set "${v%%=*}" --repo "$REPO" --body "${v#*=}" || return 1; done; }
-if command -v gh >/dev/null && set_all; then
+echo "3/3 Checking the workflow names this project"
+f="$(cd "$(dirname "$0")/.." && pwd)/.github/workflows/backend.yml"
+if grep -q "P: $P\$" "$f" && grep -q "$POOL/providers/tide\$" "$f" && grep -q "R: $R\$" "$f"; then
     echo "Done. The next push that touches the backend deploys it."
 else
-    echo "Couldn't set them for you. Add these three variables (not secrets) at"
-    echo "  https://github.com/$REPO/settings/variables/actions"
-    for v in $vars; do echo "  ${v%%=*}   ${v#*=}"; done
+    echo "Almost done. Put these in .github/workflows/backend.yml (they are not secrets), commit and push:"
+    echo "  P: $P"
+    echo "  R: $R"
+    echo "  workload_identity_provider: $POOL/providers/tide"
+    echo "  service_account: $D"
 fi
