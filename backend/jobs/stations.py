@@ -90,4 +90,4 @@ def build(store, now):
     return {"v1/weather/alpine-stations.json": json.dumps(out, separators=(",", ":")).encode(), **changed}, day[-1]["t"]
 
 
-JOB = Job("stations", "Alpine Meadows / Palisades and nearby snow station readings: last 24 h, and a permanent log, hourly", build, every_s=3600)
+JOB = Job("stations", "Alpine Meadows / Palisades and nearby snow station readings: last 24 h, and a permanent log, every 15 min", build, every_s=900)

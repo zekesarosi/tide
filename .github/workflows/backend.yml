@@ -94,6 +94,9 @@ jobs:
           sleep 10
           gcloud logging read "resource.type=cloud_run_job AND labels.\"run.googleapis.com/execution_name\"=\"$x\"" \
             --project "$P" --limit 80 --order asc --format 'value(textPayload)' | sed -E 's/(apikey=)[^& "]*/\1***/g'
+          echo "Failures in the last 3 hours:"
+          gcloud logging read "resource.type=cloud_run_job AND textPayload=~\"(?i)failed\"" --freshness 3h \
+            --project "$P" --limit 20 --format 'value(timestamp,textPayload)' | sed -E 's/(apikey=)[^& "]*/\1***/g'
           curl -fsS "https://storage.googleapis.com/$P-feeds/v1/status.json" | python3 -c '
           import json, sys
           late = []
