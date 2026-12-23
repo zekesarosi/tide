@@ -15,6 +15,11 @@ class Folder:
         except FileNotFoundError:
             return None
 
+    def list(self, prefix):
+        """Paths of the files in a folder ("archive/x/") and below."""
+        top = os.path.join(self.root, prefix)
+        return sorted(os.path.relpath(os.path.join(d, f), self.root) for d, _, fs in os.walk(top) for f in fs if f.endswith((".json", ".jsonl")))
+
     def put(self, path, data, max_age=300):
         p = os.path.join(self.root, path)
         os.makedirs(os.path.dirname(p) or ".", exist_ok=True)
@@ -56,6 +61,16 @@ class Bucket:
             if e.code == 404:
                 return None
             raise                       # never mistake an outage for "no file": a log would be overwritten
+
+    def list(self, prefix):
+        out, page = [], ""
+        while True:
+            q = urllib.parse.urlencode({"prefix": prefix, "fields": "items/name,nextPageToken", **({"pageToken": page} if page else {})})
+            got = json.loads(self._call(urllib.request.Request(f"{self.API}/storage/v1/b/{self.name}/o?{q}")))
+            out += [o["name"] for o in got.get("items", [])]
+            page = got.get("nextPageToken")
+            if not page:
+                return out
 
     def put(self, path, data, max_age=300):
         kind = TYPES.get(os.path.splitext(path)[1], "application/octet-stream")

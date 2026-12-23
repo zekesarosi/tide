@@ -10,11 +10,13 @@ is due, so a missed tick is made up at the next one. That is the main difference
 |---|---|---|
 | `v1/tide/surge-feed.json` | tide app, `TIDE_SURGE_FEED_URL` ([format](../docs/SURGE_FEED.md)) | every 3 h |
 | `v1/tide/sfbay.residual.deflate` | tide app, `TIDE_BAY_LIVE_URL` ([format](../docs/SFBAY.md)) | each NOAA SFBOFS run, 4 a day |
+| `v1/tide/forecast-9414290.json` | anything that shows the San Francisco tide: total level, highs and lows, flood odds, 90 days (`jobs/forecast.py`) | hourly |
+| `v1/tide/scores.json` | how the issued forecasts compared with the gauge, last 60 days (`jobs/scores.py`) | every 6 h |
 | `v1/weather/ar.bin`, `ar.json` | atmospheric river map and coast forecast (`jobs/ar.py`) | each GFS run, 4 a day |
 | `v1/weather/alpine-forecast.json` | Alpine Meadows / Palisades hourly forecast, snow level (`jobs/sierra.py`) | hourly |
 | `v1/weather/alpine-stations.json` | ridge and base readings, last 24 h (`jobs/stations.py`) | hourly |
 | `v1/status.json` | when each was made, and `late` if it is overdue | after each run |
-| `archive/...` | every surge, river and Alpine forecast issued, and all station readings, for scoring and correction | |
+| `archive/...` | every surge, river and Alpine forecast issued, the first week of every third water level forecast, a score sheet a day, and all station readings | |
 
 Formats are described at the top of each job. A change that breaks a reader goes under `v2/`, with `v1/` kept going.
 
@@ -37,7 +39,11 @@ Leave both GitHub workflows running. Point the two URLs in `Config/Secrets.xccon
 Installed builds keep reading the GitHub releases, so those must stay alive until no one uses an older build.
 
 ## Good to know
-- **Open-Meteo** (surge only) limits its free tier by address, and cloud addresses are shared. When our run fails, the
+- **Which model:** the trained ridge model with its bias correction. The blend in `research/tide-models` scores 3.93 cm
+  against its 4.01 with the same weather, and needs the LightGBM and SurgeFormer weights, which aren't in the repository.
+- **`method` in the forecast file** describes the engine's own model, used after day 7 or when `surge_from` is `device`;
+  `persistenceOnly` means it had no weather, usually because Open-Meteo refused.
+- **Open-Meteo** (surge and forecast) limits its free tier by address, and cloud addresses are shared. When our run fails, the
   GitHub copy is published if it is newer. For a dependable, or commercial, feed, get a key and store it in Secret Manager
   as `OPEN_METEO_API_KEY` before deploying.
 - **When something breaks:** the job's execution fails and the cause is in its log. No alert is set up yet.

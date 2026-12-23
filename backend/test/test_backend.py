@@ -3,7 +3,7 @@ import json, os, struct, subprocess, sys, tempfile, threading, unittest, urllib.
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import run, store                                       # noqa: E402
-from jobs import ar, bay, sierra, stations, surge              # noqa: E402
+from jobs import ar, bay, forecast, scores, sierra, stations, surge              # noqa: E402
 from jobs.base import Job                               # noqa: E402
 
 H = 3600
@@ -77,6 +77,11 @@ class Fake(BaseHTTPRequestHandler):
             return self.reply(503)
         if self.headers["Authorization"] == "Bearer t1":        # an expired token: the store must fetch another
             return self.reply(401)
+        if "/o?" in self.path:                                  # a listing, one name to a page
+            q = dict(urllib.parse.parse_qsl(self.path.split("?")[1]))
+            names, i = sorted(n for n in Fake.files if n.startswith(q["prefix"])), int(q.get("pageToken", 0))
+            page = {"items": [{"name": n} for n in names[i:i + 1]]} if names else {}
+            return self.reply(200, json.dumps({**page, **({"nextPageToken": str(i + 1)} if i + 1 < len(names) else {})}).encode())
         name = urllib.parse.unquote(self.path.split("/o/")[1].split("?")[0])
         self.reply(200, Fake.files[name][1]) if name in Fake.files else self.reply(404)
 
@@ -101,6 +106,9 @@ class Cloud(unittest.TestCase):
         b.put("v1/tide/x.bin", data)
         self.assertEqual(b.get("v1/tide/x.bin"), data)
         self.assertEqual(Fake.files["v1/tide/x.bin"][0]["cacheControl"], "public, max-age=300")
+        b.put("v1/tide/y.json", b"{}")
+        self.assertEqual(b.list("v1/tide/"), ["v1/tide/x.bin", "v1/tide/y.json"])
+        self.assertEqual(b.list("v2/"), [])
         Fake.broken = True
         with self.assertRaises(OSError):                # an outage is not "no file"
             b.get("v1/tide/x.bin")
@@ -168,6 +176,82 @@ class Weather(unittest.TestCase):
         z = zlib.compressobj(9, zlib.DEFLATED, -15)
         raw = struct.pack("<4sHHIIdddI4x", b"TRES", 1, 55, 9, 9, 100.0, 3600.0, 21700.0, 3) + bytes(5000)
         self.assertEqual(bay.cycle(z.compress(raw) + z.flush()), 21700.0)
+
+
+class Tide(unittest.TestCase):
+    T0 = 1797984000                                                             # on the hour
+
+    def feed(self, issued, miss=0.0):
+        iso = lambda t: scores.time.strftime("%Y-%m-%dT%H:%M:%SZ", scores.time.gmtime(t))
+        band = {"p025": -.02, "p100": -.01, "p500": 0, "p900": .01, "p975": .02}
+        return {"issued": iso(issued), "start": iso(issued + H), "observed_residual": {"values": [None, .1, .1]},
+                "residual": {k: [.3 + miss + v] * 168 for k, v in band.items()}}
+
+    def test_surge_scores(self):
+        seen = {self.T0 + k * H: .3 for k in range(1, 25)}                      # a day of readings after the first issue
+        s = scores.score_surge({self.T0: self.feed(self.T0, .015), self.T0 + 12 * H: self.feed(self.T0 + 12 * H, -.005)}, seen)
+        self.assertEqual({k: v["n"] for k, v in s.items()}, {"1": 2, "6": 2, "12": 2, "24": 1, "all": 36})
+        self.assertEqual((s["24"]["bias"], s["24"]["rmse"], s["24"]["inside80"], s["24"]["inside95"]), (.015, .015, 0, 1))
+        self.assertEqual((s["1"]["bias"], s["1"]["mae"], s["1"]["inside80"]), (.005, .01, .5))
+        self.assertEqual((s["24"]["persistence"], s["24"]["tide_only"], s["24"]["skill"]), (.2, .3, round(1 - (.015 / .2) ** 2, 3)))
+
+    def test_water_scores(self):
+        import math
+        tide = lambda t: math.cos((t - self.T0) / (12.4 * H) * 2 * math.pi)     # high at T0 + 12.4 h
+        level = {t: tide(t) for t in range(self.T0 - H, self.T0 + 30 * H, 360)}
+        high = self.T0 + int(12.4 * H)
+        w = {"issued": self.T0, "surge_from": "feed", "start": self.T0 + H, "total": [tide(self.T0 + k * H) + .1 for k in range(1, 169)],
+             "events": [[high + 720, "high", 1.1, .05], [self.T0 + 100 * H, "low", 0, .05]]}
+        s = scores.score_water([w, dict(w, surge_from="device")], level, scores.hourly(level))
+        self.assertEqual((s["issues"], s["leads"]["24"]["n"], list(s["turns"])), (1, 1, ["1"]))
+        self.assertAlmostEqual(s["leads"]["24"]["bias"], .1, places=2)
+        self.assertAlmostEqual(s["turns"]["1"]["bias"], .1, places=2)
+        self.assertAlmostEqual(s["turns"]["1"]["bias_min"], 12, delta=6)
+        del level[high // 360 * 360]                                            # a gap at the peak: no guess
+        self.assertIsNone(scores.turn(level, high, "high"))
+
+    def test_archive_window(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = store.Folder(d)
+            name = lambda days: scores.time.strftime(scores.SURGE + "%Y/%m/%Y-%m-%dT%HZ.json", scores.time.gmtime(self.T0 - days * 86400))
+            for days in (0, 30, 59, 61):
+                s.put(name(days), b"%d" % days)
+            self.assertEqual(scores.recent(s, scores.SURGE, self.T0), [b"59", b"30", b"0"])
+
+    def test_forecast(self):
+        """Through a stand-in tide-cli: it must be able to read the feed, and its JSON is published whole."""
+        fake = """#!%s
+import json, os, sys, urllib.request
+try: print("Note: Surge from the Golden Gate model" if urllib.request.urlopen(os.environ["TIDE_SURGE_FEED_URL"]).read() == b"feed" else "?")
+except OSError: print("no feed")
+t = %d
+json.dump({"station": sys.argv[1], "datum": sys.argv[2], "issued": t + 60.5, "extra": 1, "total": [[t + 60.5 + k * 600, 1 + k / 6e4] for k in range(6 * 2160)],
+           "events": [{"t": t + 9 + k * 22000, "kind": "high", "total": 1.0, "sigma": 0.1} for k in range(350)]}, open(os.environ["TIDE_JSON"], "w"))
+""" % (sys.executable, self.T0)
+        old = os.environ.get("TIDE_CLI")
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                os.environ["TIDE_CLI"] = os.path.join(d, "cli")
+                with open(os.environ["TIDE_CLI"], "w") as f:
+                    f.write(fake)
+                os.chmod(os.environ["TIDE_CLI"], 0o755)
+                s = store.Folder(d)
+                self.assertEqual(json.loads(forecast.build(s, self.T0)[0][forecast.PATH])["surge_from"], "device")
+                s.put(surge.PATH, b"feed")
+                files, t = forecast.build(s, self.T0)
+                f = json.loads(files.pop(forecast.PATH))
+                self.assertEqual((f["surge_from"], f["extra"], t), ("feed", 1, self.T0 + 60.5))
+                (path, week), = files.items()
+                week = json.loads(week)
+                self.assertTrue(path.startswith("archive/tide/forecast/2026/12/"))
+                self.assertEqual((len(week["total"]), week["start"], week["events"][0][0]), (168, self.T0 + H, self.T0 + 22009))
+                self.assertAlmostEqual(week["total"][99], 1 + 100 * 6 / 6e4, places=3)      # its hour, between two steps
+                with self.assertRaises(ValueError):                             # an old forecast isn't passed off as new
+                    forecast.build(s, self.T0 + 7200)
+        finally:
+            os.environ.pop("TIDE_CLI")
+            if old:
+                os.environ["TIDE_CLI"] = old
 
 
 if __name__ == "__main__":
