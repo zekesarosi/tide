@@ -14,6 +14,7 @@ is due, so a missed tick is made up at the next one. That is the main difference
 | `v1/tide/presto-9414290.json`, `presto-calendar-9414290.json` | the Presto's tide app: the same forecast, compact ([formats](../integrations/presto/README.md)) | hourly |
 | `v1/tide/scores.json` | how the issued forecasts compared with the gauge, last 60 days (`jobs/scores.py`) | every 6 h |
 | `v1/weather/ar.bin`, `ar.json` | atmospheric river map and coast forecast (`jobs/ar.py`) | each GFS run, 4 a day |
+| `v1/weather/radar.bin` | forecast radar for the weather maps, 18 hours, from NOAA's HRRR (`jobs/radar.py`) | hourly |
 | `v1/weather/forecast.json` | 5-day forecasts for the Sierra and Marin places, as published in NOAA's NBM (`jobs/places.py`) | 4 a day |
 | `v1/weather/alpine-stations.json` | ridge and base readings, and snow depth from the snow stations nearby, last 24 h (`jobs/stations.py`) | every 15 min |
 | `v1/status.json` | when each was made, and `late` if it is overdue | after each run |
