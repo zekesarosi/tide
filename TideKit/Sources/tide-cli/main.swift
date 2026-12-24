@@ -86,6 +86,14 @@ do {
                  "total": r3(e.total), "sigma": r3(e.sigma), "pMinor": e.exceedance[.minor].map { $0 as Any } ?? NSNull()]
             },
             "surge": f.surge.map { [$0.date.timeIntervalSince1970, r3($0.surge), r3($0.sigma)] },
+            "name": station.name, "latitude": station.latitude, "longitude": station.longitude,
+            "timeZone": station.timeZone.identifier,
+            "astronomical": f.astronomical.points.map { [$0.date.timeIntervalSince1970, r3($0.value)] },
+            "observed": f.observed.points.map { [$0.date.timeIntervalSince1970, r3($0.value)] },
+            "thresholds": f.thresholds.map { t -> [String: Any] in
+                ["authority": t.authority, "action": t.action ?? NSNull(), "minor": t.minor ?? NSNull(),
+                 "moderate": t.moderate ?? NSNull(), "major": t.major ?? NSNull()]
+            } ?? NSNull(),
         ]
         try JSONSerialization.data(withJSONObject: json, options: [.sortedKeys]).write(to: URL(fileURLWithPath: path))
     }

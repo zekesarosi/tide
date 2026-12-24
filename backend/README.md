@@ -11,6 +11,7 @@ is due, so a missed tick is made up at the next one. That is the main difference
 | `v1/tide/surge-feed.json` | tide app, `TIDE_SURGE_FEED_URL` ([format](../docs/SURGE_FEED.md)) | every 3 h |
 | `v1/tide/sfbay.residual.deflate` | tide app, `TIDE_BAY_LIVE_URL` ([format](../docs/SFBAY.md)) | each NOAA SFBOFS run, 4 a day |
 | `v1/tide/forecast-9414290.json` | anything that shows the San Francisco tide: total level, highs and lows, flood odds, 90 days (`jobs/forecast.py`) | hourly |
+| `v1/tide/presto-9414290.json`, `presto-calendar-9414290.json` | the Presto's tide app: the same forecast, compact ([formats](../integrations/presto/README.md)) | hourly |
 | `v1/tide/scores.json` | how the issued forecasts compared with the gauge, last 60 days (`jobs/scores.py`) | every 6 h |
 | `v1/weather/ar.bin`, `ar.json` | atmospheric river map and coast forecast (`jobs/ar.py`) | each GFS run, 4 a day |
 | `v1/weather/forecast.json` | 5-day forecasts for the Sierra and Marin places, as published in NOAA's NBM (`jobs/places.py`) | 4 a day |

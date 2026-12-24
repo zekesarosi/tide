@@ -15,6 +15,7 @@ on:
       - ".github/workflows/backend.yml"
       - "TideKit/Sources/**"
       - "TideKit/Package.swift"
+      - "integrations/presto/**"
       - "scripts/sfbay/**"
       - "App/Resources/Bay/sfbay.tidemesh"
       - "research/tide-models/scripts/**"

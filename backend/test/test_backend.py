@@ -259,6 +259,60 @@ json.dump({"station": sys.argv[1], "datum": sys.argv[2], "issued": t + 60.5, "ex
             if old:
                 os.environ["TIDE_CLI"] = old
 
+    def full(self, issued):
+        """What tide-cli exports, from a made-up tide: 90 days ahead, 48 h back."""
+        import math
+        w = 2 * math.pi / (12.4 * H)
+        tide = lambda t: 1 + math.cos((t - self.T0) * w)
+        grid = [issued + k * 600 for k in range(-288, 6 * 2160)]
+        turns = [self.T0 + k * 6.2 * H for k in range(-60, 400)]
+        return {"station": "9414290", "name": "San Francisco", "latitude": 37.8, "longitude": -122.47, "timeZone": "America/Los_Angeles",
+                "datum": "MLLW", "method": "calibrated", "issued": issued, "thresholds": None,
+                "astronomical": [[t, tide(t)] for t in grid], "observed": [[t, tide(t) + .1] for t in grid if t <= issued],
+                "total": [[t, tide(t) + .1] for t in grid if t >= issued - 1800],
+                "surge": [[issued + k * H, .1, .03] for k in range(2160)],
+                "events": [{"t": t, "kind": "high" if tide(t) > 1 else "low", "astro": tide(t), "total": tide(t) + .1, "sigma": .03}
+                           for t in turns if issued < t < issued + 2160 * H]}
+
+    def test_presto(self):
+        first = forecast.presto(self.full(self.T0), None)
+        snap, cal = json.loads(first[forecast.PRESTO]), json.loads(first[forecast.CALENDAR])
+        self.assertEqual((snap["v"], snap["id"], snap["utcoff"], snap["issued"]), (1, "noaa-coops:9414290", -8 * H, self.T0))
+        self.assertEqual(snap["t0"], self.T0 - 24 * H)
+        self.assertGreaterEqual(snap["t0"] + (len(snap["total"]) - 1) * snap["dt"], self.T0 + 167 * H)
+        at = (self.T0 - snap["t0"]) // 600 + 6                                   # an hour from now
+        self.assertEqual((snap["total"][at] - snap["astro"][at], snap["surge"][at], snap["sigma"][at]), (10, 10, 3))
+        self.assertEqual((cal["v"], len(cal["days"])), (1, 94))
+        self.assertTrue(all(3 <= len(d[8]) <= 5 for d in cal["days"][3:-1]))     # today and on: whole days
+        self.assertLess(max(len(b) for b in first.values()), 25000)             # the board holds each in memory
+
+    def test_presto_keeps_past_turns(self):
+        """tide-cli sees two days back: older highs and lows come from the calendar before."""
+        last = None
+        for day in range(4):
+            out = forecast.presto(self.full(self.T0 + day * 24 * H), last)
+            alone = forecast.presto(self.full(self.T0 + day * 24 * H), None)
+            last = out[forecast.CALENDAR]
+        n = lambda b: [len(d[8]) for d in json.loads(b)["days"][:3]]
+        self.assertGreater(sum(n(last)), sum(n(alone[forecast.CALENDAR])))
+        t = [e[0] for d in json.loads(last)["days"] for e in d[8]]
+        self.assertEqual(t, sorted(t))
+        self.assertGreater(min(b - a for a, b in zip(t, t[1:])), 5 * H)         # none twice
+        self.assertLess(len(last), 25000)                                       # and it doesn't grow
+
+    def test_presto_failure_keeps_the_forecast(self):
+        """Something wrong with the Presto's files: the forecast goes out as before, without what was only for them."""
+        for f, extra in ((self.full(self.T0), 2), (dict(self.full(self.T0), astronomical=[]), 0)):
+            f["events"] = (f["events"] * 2)[:350]
+            real, forecast.engine = forecast.engine, lambda feed: (f, "from the Golden Gate model")
+            try:
+                with tempfile.TemporaryDirectory() as d:
+                    files, _ = forecast.build(store.Folder(d), self.T0)
+            finally:
+                forecast.engine = real
+            self.assertEqual(sum(p in files for p in (forecast.PRESTO, forecast.CALENDAR)), extra)
+            self.assertFalse(set(json.loads(files[forecast.PATH])) & set(forecast.FOR_PRESTO))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,17 +4,23 @@
 v1/tide/forecast-9414290.json: tide-cli's TIDE_JSON export as it is (metres above MLLW, Unix seconds), 90 days, plus
   "surge_from"  "feed": the trained Golden Gate model for its 7 days; "device": the engine's own model, because the
                 feed was missing or over 12 h old
+v1/tide/presto-9414290.json, presto-calendar-9414290.json: the same forecast as the Presto's tide app reads it, one week in
+  detail and 90 days of highs and lows. Formats: integrations/presto/snapshot.py and tidecal.py.
 Every third hour the first week is also kept in archive/tide/forecast/, for scores.py:
   issued, surge_from, start, total [m, hourly], events [[t, "high"|"low", total, sigma], ...]"""
-import json, os, subprocess, tempfile, threading, time
+import json, os, subprocess, sys, tempfile, threading, time, traceback
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import numpy as np
 from . import surge
-from .base import Job
+from .base import ROOT, Job
+sys.path.append(os.path.join(ROOT, "integrations", "presto"))
+import snapshot, tidecal                                                     # noqa: E402
 
 STATION, HOURS, KEEP_H = "9414290", 2160, 168
 PATH = f"v1/tide/forecast-{STATION}.json"
 ARCHIVE = "archive/tide/forecast/"
+PRESTO, CALENDAR = f"v1/tide/presto-{STATION}.json", f"v1/tide/presto-calendar-{STATION}.json"
+FOR_PRESTO = ("name", "latitude", "longitude", "timeZone", "astronomical", "observed", "thresholds")    # not in PATH: 90 days of it
 
 
 def serve(body):
@@ -75,13 +81,29 @@ def pack(x):
     return json.dumps(x, separators=(",", ":"), allow_nan=False).encode()
 
 
+def presto(f, last):
+    """The two files for the Presto. last: the calendar published before, for the highs and lows tide-cli can't see any more."""
+    snap = snapshot.build(tidecal.trim(f, KEEP_H))
+    cal, _ = tidecal.build(f, tidecal.turns(json.loads(last)) if last else [])
+    n = len(snap["total"])
+    if not (n == len(snap["astro"]) == len(snap["surge"]) == len(snap["sigma"]) and n > (KEEP_H + 23) * 6
+            and all(-300 < v < 500 for v in snap["total"] + snap["astro"]) and len(cal["days"]) == 94):
+        raise ValueError("implausible files for the Presto")
+    return {PRESTO: pack(snap), CALENDAR: pack(cal)}
+
+
 def build(store, now):
     f, report = engine(store.get(surge.PATH))
     f["surge_from"] = "feed" if "from the Golden Gate model" in report else "device"
     if f["surge_from"] == "device":
         print("forecast: the surge feed was not used", flush=True)
     check(f, now)
-    files = {PATH: pack(f)}
+    files = {PATH: pack({k: v for k, v in f.items() if k not in FOR_PRESTO})}
+    try:
+        files.update(presto(f, store.get(CALENDAR)))
+    except Exception:                       # the forecast itself is fine: publish it, and leave the Presto its last files
+        print("forecast: no files for the Presto", flush=True)
+        traceback.print_exc()
     if int(now) // 3600 % 3 == 0:
         files[time.strftime(ARCHIVE + "%Y/%m/%Y-%m-%dT%HZ.json", time.gmtime(now))] = pack(week(f))
     return files, f["issued"]
