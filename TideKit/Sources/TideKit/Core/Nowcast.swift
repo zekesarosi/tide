@@ -26,7 +26,7 @@ public enum Nowcast {
         if let o = latest {
             let lag = date.timeIntervalSince(o.date)
             if lag > -1_800 {
-                guard let f else { return lag < 1_800 ? o.value : nil }
+                guard let f else { return lag < 1_800 ? o.value : fallback(date) }
                 if let atObservation = forecast(o.date) {
                     let weight = exp(-max(lag, 0) / 3_600 / observationAnchorHours)
                     return f + (o.value - atObservation) * weight
@@ -66,6 +66,13 @@ extension WaterLevelForecast: WaterLevelTimeline {
 
     public func nextEvents(after date: Date, limit: Int = 2) -> [ForecastEvent] {
         Array(events.lazy.filter { $0.date > date }.prefix(limit))
+    }
+
+    /// What the tide table's high or low `extreme` is forecast to become: the
+    /// one time and height every surface shows for it. Nil before the forecast starts.
+    public func event(for extreme: TideExtreme) -> ForecastEvent? {
+        events.filter { $0.kind == extreme.kind && abs($0.date.timeIntervalSince(extreme.date)) <= 2 * 3_600 }
+            .min { abs($0.date.timeIntervalSince(extreme.date)) < abs($1.date.timeIntervalSince(extreme.date)) }
     }
 
     /// The hourly surge point in effect at `date`.

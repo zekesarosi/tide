@@ -54,7 +54,7 @@ struct BayPanel: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
-    /// "Sausalito · high water 14 min after San Francisco · Forecast ›"
+    /// "Sausalito · high water 12 min after San Francisco · Forecast ›"
     @ViewBuilder
     private var stationLine: some View {
         if let s = analysis.station(code: selected) {
@@ -62,7 +62,7 @@ struct BayPanel: View {
                 Group {
                     if s.station.code == analysis.referenceCode {
                         Text("\(s.station.shortName) · the reference gauge")
-                    } else if let lag = s.offsets?.high?.mean {
+                    } else if let lag = s.highWaterLag {
                         Text("\(s.station.shortName) · high water ") + Text(Fmt.lag(lag)).fontWeight(.semibold).foregroundStyle(Theme.harbor)
                             + Text(" vs SF")
                     } else {

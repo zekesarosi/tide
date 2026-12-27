@@ -336,6 +336,14 @@ public enum TotalWaterLevelForecaster {
         if let r = residuals.last, r.date <= now, now.timeIntervalSince(r.date) < 3 * 3_600 {
             meanPts.insert(.init(date: r.date, value: r.value), at: 0)
             sigPts.insert(.init(date: r.date, value: 0.01), at: 0)
+        } else if let s = surge.first, s.date > now {
+            // No recent reading to join: still cover now, or there would be no current level until the next hour.
+            meanPts.insert(.init(date: now - 600, value: s.surge), at: 0)
+            sigPts.insert(.init(date: now - 600, value: s.sigma), at: 0)
+        }
+        if let o = input.observations.last, now.timeIntervalSince(o.date) > Nowcast.liveObservationAge {
+            let hours = Int((now.timeIntervalSince(o.date) / 3_600).rounded())
+            notes.append("The latest gauge reading is \(hours) hours old, so the level now is the forecast, not a measurement.")
         }
         let meanSeries = TimeSeries(points: meanPts), sigSeries = TimeSeries(points: sigPts)
         var total: [TimeSeriesPoint] = [], lower: [TimeSeriesPoint] = [], upper: [TimeSeriesPoint] = []

@@ -363,8 +363,9 @@ final class ChartData {
 
     // MARK: Tags
 
-    /// Every tide-table high and low, matched with the forecast extreme (or
-    /// the observed one, before now) within ±3 h.
+    /// Every tide-table high and low, matched with the forecast's own event for
+    /// it (so the chart and the lists give one time), or before now with the
+    /// extreme of the curve within ±3 h.
     private static func makeTags(_ f: WaterLevelForecast, unit: LengthUnit, tz: TimeZone) -> [Tag] {
         let total = ChartLine(f.total, .meters), obs = ChartLine(f.observed, .meters)
         let window: Double = 3 * 3_600
@@ -384,7 +385,9 @@ final class ChartData {
         }
         return f.astronomical.extrema().map { t in
             let label: TideLineChart.ExtremeLabel
-            if let fc = pick(total, t) {
+            if let e = f.event(for: t) {
+                label = .init(kind: t.kind, table: t, actual: TideExtreme(date: e.date, height: e.total, kind: t.kind), observed: false)
+            } else if let fc = pick(total, t) {
                 label = .init(kind: t.kind, table: t, actual: fc, observed: false)
             } else {
                 let o = t.date <= f.issued ? pick(obs, t) : nil

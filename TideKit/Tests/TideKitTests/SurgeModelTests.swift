@@ -255,6 +255,31 @@ final class ForecasterTests: XCTestCase {
         XCTAssertNil(TotalWaterLevelForecaster.turningPoint(near: extremes[0], tide: tide, surge: surge { 5 * $0 }, after: now))
     }
 
+    /// A failed refresh leaves only old readings: there must still be a level now, and a note saying why.
+    func testOldReadingsStillGiveALevelNow() throws {
+        let predictor = try batteryPredictor()
+        for minutes in [0.0, 19, 41] {
+            let now = now + minutes * 60
+            func run(lastReading: TimeInterval) -> WaterLevelForecast {
+                let obs = stride(from: -33 * 86_400.0, through: -lastReading, by: 360).map { dt in
+                    TimeSeriesPoint(date: now + dt, value: predictor.height(at: now + dt) + 0.2)
+                }
+                let station = Station(source: .noaaCoops, code: "8518750", name: "The Battery", latitude: 40.7, longitude: -74.01)
+                return TotalWaterLevelForecaster.forecast(ForecastInputs(
+                    station: station, datum: .mllw, issueTime: now, horizonHours: 48, astronomical: .harmonic(predictor),
+                    observations: TimeSeries(points: obs), forcing: forcing(from: now - 33 * 86_400, hours: 35 * 24)))
+            }
+            for hours in [4.0, 15] {
+                let f = run(lastReading: hours * 3_600)
+                XCTAssertEqual(try XCTUnwrap(f.level(at: now)), predictor.height(at: now) + 0.2, accuracy: 0.15)
+                XCTAssertNotNil(f.isRising(at: now + 600))
+                XCTAssertFalse(f.isObserved(at: now))
+                XCTAssertTrue(f.notes.contains { $0.contains("hours old") }, "\(f.notes)")
+            }
+            XCTAssertFalse(run(lastReading: 0).notes.contains { $0.contains("hours old") })
+        }
+    }
+
     func testLongRangeOutlookRunsPastTheWeatherForecast() throws {
         let predictor = try batteryPredictor()
         let trainStart = now - 33 * 86_400
