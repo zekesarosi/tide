@@ -162,6 +162,20 @@ class Weather(unittest.TestCase):
         finally:
             stations.get_json = old
 
+    def test_surge_learns_only_from_known_misses(self):
+        sys.path.append(os.path.join(forecast.ROOT, "research/tide-models/scripts"))
+        import surge_feed as f
+        iss = np.arange(0, 24 * 100, 6)
+        ridge, former = np.zeros((len(iss), f.H)), np.zeros((len(iss), f.H))
+        y, prior = np.full((len(iss), f.H), .05), np.full(f.H, .03)
+        mean, sigma, _ = f.combine(iss, ridge, former, y, prior)
+        self.assertEqual(mean[0].tolist(), [0] * f.H)                       # nothing verified yet
+        self.assertTrue((abs(mean[-1] - .05) < .008).all())                 # a steady miss is taken out
+        n = 200                                                             # what happens after issue n can't matter
+        y2 = np.where(iss[:, None] + f.LEADS > iss[n], 9.0, y)
+        again = f.combine(iss, ridge, former, y2, prior)
+        self.assertTrue(np.allclose(again[0][n], mean[n]) and np.allclose(again[1][n], sigma[n]))
+
     def test_surge_spare(self):
         feed = lambda h: json.dumps({"stations": {"x": {"issued": "2026-12-22T%02d:00:00Z" % h, "residual": {"p500": [0] * 168}}}}).encode()
         old = surge.script, surge.get

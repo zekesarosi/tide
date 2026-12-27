@@ -69,6 +69,9 @@ What moves the water (`results/drivers.json`), out of σ = 9.9 cm:
 - **Sub-daily (11%):** modulated by Delta outflow.
 - **Waves add nothing.**
 
+**Update, December 2026:** the feed now serves the mean of a ridge and a retrained SurgeFormer, about 8% better:
+see [docs/SURGE_FEED.md](../../docs/SURGE_FEED.md). What follows describes the first version.
+
 **In the app:** a workflow publishes the bias-corrected ridge, driven by AIFS, every
 3 hours as `surge-feed.json`. The app uses it for San Francisco, aligned and nudged on
 the phone, with its on-device model as the fallback ([docs/SURGE_FEED.md](../../docs/SURGE_FEED.md)).

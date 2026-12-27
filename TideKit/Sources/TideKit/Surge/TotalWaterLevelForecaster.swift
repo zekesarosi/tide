@@ -347,18 +347,23 @@ public enum TotalWaterLevelForecaster {
             upper.append(.init(date: p.date, value: p.value + s + z80 * sd))
         }
 
-        // Events at astronomical extrema.
+        // One event per astronomical high or low, at the turning point of the total: a surge that
+        // rises or falls through the turn moves it (at San Francisco often by 5–15 minutes).
         let extremes = astronomical.extrema(from: now, to: horizon)
         let events: [ForecastEvent] = extremes.compactMap { e in
-            guard let s = meanSeries.value(at: e.date, maxGap: 2 * 3_600), let sd = sigSeries.value(at: e.date, maxGap: 2 * 3_600) else { return nil }
-            let tot = e.height + s
+            guard let atTide = meanSeries.value(at: e.date, maxGap: 2 * 3_600) else { return nil }
+            let turn = turningPoint(near: e, tide: astronomical, surge: meanSeries, after: now)
+            guard let sd = sigSeries.value(at: turn?.date ?? e.date, maxGap: 2 * 3_600) else { return nil }
+            let tot = turn?.total ?? e.height + atTide
+            // Against the table's own high or low, so total = astronomical + surge.
+            let s = tot - e.height
             var exceed: [FloodCategory: Double] = [:]
             if let th = input.thresholds, e.kind == .high {
                 for c in FloodCategory.allCases where c != .none {
                     if let t = th.threshold(for: c) { exceed[c] = 1 - Stats.normalCDF((t - tot) / max(sd, 1e-6)) }
                 }
             }
-            return ForecastEvent(date: e.date, kind: e.kind, astronomical: e.height, surge: s, total: tot, sigma: sd,
+            return ForecastEvent(date: turn?.date ?? e.date, kind: e.kind, astronomical: e.height, surge: s, total: tot, sigma: sd,
                                  category: input.thresholds?.category(for: tot) ?? .none, exceedance: exceed)
         }
 
@@ -377,6 +382,35 @@ public enum TotalWaterLevelForecaster {
             weatherHorizon: weatherHorizon, tideWaves: harmonicWaves(astronomical, at: now),
             tideMeanLevel: { if case .harmonic(let p) = astronomical { return p.meanLevel }; return nil }(),
             surgeFeed: feedInfo)
+    }
+
+    /// Where tide + surge turns, within an hour of the astronomical turn `e`; nil if it doesn't turn
+    /// there (a weak tide under a fast surge). The surge is a parabola fitted to the hourly values
+    /// around the turn: interpolating between them would put corners in the curve.
+    static func turningPoint(near e: TideExtreme, tide: AstronomicalSource, surge: TimeSeries, after now: Date) -> (date: Date, total: Double)? {
+        // Least squares on x = −2…2 h: Σx² = 10, Σx⁴ = 34.
+        var y: [Double] = []
+        for h in -2...2 {
+            guard let v = surge.value(at: e.date + Double(h) * 3_600, maxGap: 2 * 3_600) else { return nil }
+            y.append(v)
+        }
+        let sum = y.reduce(0, +)
+        let slope = (2 * (y[4] - y[0]) + y[3] - y[1]) / 10
+        let curve = (4 * (y[0] + y[4]) + y[1] + y[3] - 2 * sum) / 14
+        let level = (sum - 10 * curve) / 5
+        let sign = e.kind == .high ? 1.0 : -1.0
+        let step = 300.0, n = 12
+        var totals: [Double] = []
+        for k in -n...n {
+            let dt = Double(k) * step, x = dt / 3_600
+            guard let h = tide.height(at: e.date + dt) else { return nil }
+            totals.append(sign * (h + level + slope * x + curve * x * x))
+        }
+        guard let i = totals.indices.max(by: { totals[$0] < totals[$1] }), i > 0, i < totals.count - 1 else { return nil }
+        let a = totals[i - 1], b = totals[i], c = totals[i + 1], d = a - 2 * b + c
+        let f = d < 0 ? 0.5 * (a - c) / d : 0
+        let date = e.date + (Double(i - n) + f) * step
+        return date > now ? (date, sign * (b - 0.25 * (a - c) * f)) : nil
     }
 
     static func harmonicWaves(_ source: AstronomicalSource, at date: Date) -> [TideWave]? {

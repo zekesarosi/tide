@@ -231,6 +231,30 @@ final class ForecasterTests: XCTestCase {
         }
     }
 
+    func testHighsAndLowsMoveToTheTurnOfTheTotal() throws {
+        let tide = AstronomicalSource.harmonic(try batteryPredictor())
+        func surge(_ f: (Double) -> Double) -> TimeSeries {
+            TimeSeries(points: (-3...80).map { TimeSeriesPoint(date: now + Double($0) * 3_600, value: f(Double($0))) })
+        }
+        let extremes = tide.extrema(from: now + 3 * 3_600, to: now + 3 * 86_400)
+        XCTAssertGreaterThan(extremes.count, 8)
+        for e in extremes {
+            // A steady surge moves nothing.
+            let flat = try XCTUnwrap(TotalWaterLevelForecaster.turningPoint(near: e, tide: tide, surge: surge { _ in 0.2 }, after: now))
+            XCTAssertEqual(flat.date.timeIntervalSince(e.date), 0, accuracy: 60)
+            XCTAssertEqual(flat.total, e.height + 0.2, accuracy: 0.001)
+            // A rising one delays highs and advances lows, to a more extreme total.
+            let rising = surge { 0.02 * $0 }
+            let r = try XCTUnwrap(TotalWaterLevelForecaster.turningPoint(near: e, tide: tide, surge: rising, after: now))
+            let shift = r.date.timeIntervalSince(e.date)
+            XCTAssertGreaterThan(e.kind == .high ? shift : -shift, 60)
+            let atTide = e.height + (try XCTUnwrap(rising.value(at: e.date)))
+            XCTAssertGreaterThanOrEqual(e.kind == .high ? r.total - atTide : atTide - r.total, 0)
+        }
+        // Faster than the tide turns: no turning point within the hour.
+        XCTAssertNil(TotalWaterLevelForecaster.turningPoint(near: extremes[0], tide: tide, surge: surge { 5 * $0 }, after: now))
+    }
+
     func testLongRangeOutlookRunsPastTheWeatherForecast() throws {
         let predictor = try batteryPredictor()
         let trainStart = now - 33 * 86_400

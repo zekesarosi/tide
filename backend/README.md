@@ -41,8 +41,9 @@ Leave both GitHub workflows running. Point the two URLs in `Config/Secrets.xccon
 Installed builds keep reading the GitHub releases, so those must stay alive until no one uses an older build.
 
 ## Good to know
-- **Which model:** the trained ridge model with its bias correction. The blend in `research/tide-models` scores 3.93 cm
-  against its 4.01 with the same weather, and needs the LightGBM and SurgeFormer weights, which aren't in the repository.
+- **Which model:** half ridge, half a small transformer (run in numpy), each corrected by its recent misses
+  ([docs/SURGE_FEED.md](../docs/SURGE_FEED.md)). On the archived AIFS forecasts of 2025-26 it is 8% better than the ridge
+  alone, which was served until December 2026.
 - **`method` in the forecast file** describes the engine's own model, used after day 7 or when `surge_from` is `device`;
   `persistenceOnly` means it had no weather, usually because Open-Meteo refused.
 - **Open-Meteo** (surge and forecast) limits its free tier by address, and cloud addresses are shared. When our run fails, the

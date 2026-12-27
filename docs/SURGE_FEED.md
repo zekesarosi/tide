@@ -11,32 +11,33 @@ behind it (data, evaluation, other models tried) is in
 
 * **Target:** the hourly residual at NOAA 9414290, r = observed − NOAA tide prediction
   (MLLW), forecast 1–168 h ahead from the latest observation.
-* **Model:** a direct per-lead ridge regression (168 coefficient vectors over 92 features),
-  trained on 1980–2014 and validated on 2015–19:
-  * residuals at 20 CO-OPS gauges (San Diego to Seattle, and Honolulu): now, means over
-    3 h to 90 days, recent changes;
-  * the residual at the same hour of day and the same M2 phase in recent cycles;
-  * weather at 6 points (Golden Gate, Central Bay, Point Arena, Monterey, 300 km offshore,
-    Crescent City): pressure and wind stress now and over the forecast;
-  * the tide at the valid time, Delta inflow, the Oceanic Niño Index, and the season.
+* **Model:** the mean of two, both trained on 1980–2024:
+  * a direct per-lead ridge regression (168 coefficient vectors, `feed/ridge_sf.json`) over residuals at 20 CO-OPS
+    gauges (San Diego to Seattle, and Honolulu) now, over 3 h to 90 days and at the same hour and M2 phase of recent
+    cycles; pressure and wind at 6 points now and over the forecast; the tide, Delta inflow, El Niño and the season;
+  * SurgeFormer v3, a 4-member transformer ensemble (`feed/former_sf.npz`, run in numpy by `scripts/former_np.py`)
+    over the last 72 h and next 168 h of the same data. Its gauges are relative to their last 90 days, so a rising sea
+    stays in the range it learned. Its share grows from 0 at 1 h to a half from 6 h.
+* **Tide refit:** NOAA's constants are years old, so part of the residual is tide. Both models get the residual's
+  tidal part, refitted each month on the last 1 and 3 years (`scripts/tide_refit.py`).
+* **Weather:** ECMWF AIFS through Open-Meteo, falling back to NOAA GFS. Averaging in GFS or ECMWF IFS made the ridge worse.
+* **Online bias correction:** every run re-forecasts the last 150 days with the archived runs of the same weather model
+  and subtracts each model's mean miss by lead, recent misses counting most (30-day e-folding).
+* **Uncertainty:** Gaussian, σ by lead from the misses of the last 60 days and the validation block.
 
-  Weights: `research/tide-models/feed/ridge_sf.json` (`scripts/export_feed_model.py`).
-* **Weather:** ECMWF AIFS through Open-Meteo, falling back to NOAA GFS.
-  AIFS gave the best surge forecasts of the archived sources, ahead of GFS and ECMWF IFS.
-* **Online bias correction:** every run re-forecasts the last 150 days with the archived
-  runs of the same weather model, scores them, and subtracts the mean miss by lead over the
-  last 90 days. This removes the slow drift of sea level (ENSO, the trend) that a model
-  trained on 1980–2014 under-forecasts.
-* **Uncertainty:** Gaussian, σ by lead from the validation block. In the test it covered
-  80 % of outcomes with AIFS forcing.
+Test: the archived AIFS forecasts actually issued, bias correction included (RMSE, cm). The choices were made on 2025;
+2026 was looked at while choosing, so only December is wholly independent, and it is short (75 issues).
 
-Test, Mar 2025 – Nov 2026, with the archived AIFS forecasts actually issued
-(RMSE, cm):
+| Lead | 1 h | 6 h | 24 h | 72 h | 120 h | 168 h | all |
+|---|---|---|---|---|---|---|---|
+| May – Dec 2025 | 1.7 | 2.2 | 2.2 | 3.2 | 3.7 | 4.4 | 3.45 |
+| – ridge served before | 1.7 | 2.4 | 2.3 | 3.5 | 4.0 | 4.6 | 3.73 |
+| Jan – Nov 2026 | 1.7 | 2.2 | 2.2 | 3.3 | 4.2 | 5.1 | 3.68 |
+| – ridge served before | 1.7 | 2.4 | 2.3 | 3.8 | 4.6 | 5.4 | 4.04 |
+| December 2026 | 1.7 | 2.4 | 2.3 | 3.5 | 4.4 | 5.4 | 3.91 |
+| – ridge served before | 1.6 | 2.5 | 2.2 | 3.5 | 4.6 | 6.2 | 4.07 |
 
-| Lead | 1 h | 24 h | 72 h | 120 h | 168 h | all |
-|---|---|---|---|---|---|---|
-| Golden Gate model | 1.7 | 2.4 | 3.7 | 4.4 | 5.3 | 4.0 |
-| On-device `SurgeModel` | 3.1 | 3.9 | 5.3 | 6.4 | 7.1 | 5.6 |
+Over 2025–26 the gain is 8% (95% range 5–11%). The 80 % band covers 81 % of outcomes, 79–80 % at 168 h.
 
 ## Feed: `surge-feed.json`, version 1
 
@@ -52,7 +53,7 @@ Published by `.github/workflows/surge-feed.yml` every 3 hours as the asset
     "noaa-coops:9414290": {
       "station": "noaa-coops:9414290", "name": "San Francisco",
       "issued": "2026-12-01T06:00:00Z",          // latest observation used
-      "model": "ridge-main", "forcing": "aifs",   // or "gfs"
+      "model": "ridge+former-v3", "forcing": "aifs",   // or "gfs"
       "start": "2026-12-01T07:00:00Z", "step_seconds": 3600,
       "residual": { "p025": [...168], "p100": [...], "p500": [...], "p900": [...], "p975": [...] },
       "tide_prediction": [...168],               // NOAA prediction, MLLW (reference only)
@@ -109,7 +110,8 @@ surge drivers (a "Golden Gate model adjustment"), and a step of *How this foreca
   as `archive/YYYY/MM/<issued>.json`, so past forecasts can be scored against the gauge.
 * **Failures:** a failed run leaves the previous file in place. The app stops using a file
   more than 12 hours old, so missing 3 runs in a row means the on-device model.
-* **Retraining:** `research/tide-models` (`run_all.sh`, then `scripts/export_feed_model.py`).
-  Commit the new `feed/ridge_sf.json`. `scripts/check_feed.py` checks that the export
-  reproduces the research forecasts. Given a table saved with
-  `surge_feed.py --table`, it also checks that the live inputs match the training data.
+* **Retraining:** `run_all.sh` makes the data and `ridge_main`. Then `scripts/ridge3.py` and `scripts/deep3.py SEED` for
+  seeds 0–3 (3 minutes each on an RTX 5090), and `scripts/export_feed_model.py`; commit both files in `feed/`.
+  `scripts/check_feed.py` replays the served code over every archived issue, and checks that none of it uses later data.
+  Given a table saved with `surge_feed.py --table`, it also checks that the live inputs match the training data
+  (NOAA's verification of a recent month shows up there as a difference).
