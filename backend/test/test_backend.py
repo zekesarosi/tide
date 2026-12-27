@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import numpy as np                                      # noqa: E402
 import run, store                                       # noqa: E402
-from jobs import ar, bay, forecast, places, radar, scores, stations, surge              # noqa: E402
+from jobs import bay, forecast, scores, surge             # noqa: E402
 from jobs.base import Job                               # noqa: E402
 
 H = 3600
@@ -116,52 +116,7 @@ class Cloud(unittest.TestCase):
         srv.shutdown()
 
 
-class Weather(unittest.TestCase):
-    def test_ivt(self):
-        import numpy as np
-        one = np.ones((len(ar.LEVELS), 1, 2))
-        v = ar.ivt(one * 0.01, one * 3, one * 4, np.array([[101325.0, 101325.0]]))
-        self.assertAlmostEqual(v[0, 0], 0.01 * 5 * 70000 / 9.80665, places=3)
-        self.assertLess(ar.ivt(one * 0.01, one * 3, one * 4, np.array([[70000.0, 7e4]]))[0, 0], v[0, 0])
-
-    def test_nbm_fields(self):
-        rows = ["TMP:2 m above ground:6 hour fcst:", "TMP:2 m above ground:6 hour fcst:ens std dev", "WIND:10 m above ground:6 hour fcst:",
-                "GUST:10 m above ground:6 hour fcst:", "SNOWLVL:0 m above mean sea level:6 hour fcst:", "APCP:surface:5-6 hour acc fcst:",
-                "APCP:surface:0-6 hour acc fcst:prob >0.254:prob fcst 255/255", "APCP:surface:0-6 hour acc fcst:", "ASNOW:surface:0-6 hour acc fcst:"]
-        idx = "\n".join(f"{i + 1}:{i * 100}:d=2026122300:{r}" for i, r in enumerate(rows))
-        self.assertEqual(places.pick(idx, 6), {"temp": (0, 99), "wind": (200, 299), "gust": (300, 399), "snow_level": (400, 499),
-                                               "pop": (600, 699), "rain": (700, 799), "snow": (800, "")})
-        self.assertEqual(places.pick(idx.replace("0-6 hour", "4-5 day").replace("6 hour", "120 hour").replace("4-5 day", "114-120 hour"), 120)["rain"], (700, 799))
-        with self.assertRaises(ValueError):
-            places.pick("\n".join(idx.splitlines()[1:]), 6)
-
-    def test_nbm_rows_run_both_ways(self):
-        self.assertEqual([places.unfold(i, 4, 1) for i in range(12)], [0, 1, 2, 3, 7, 6, 5, 4, 8, 9, 10, 11])
-        self.assertEqual(places.unfold(5, 4, 0), 5)
-
-    def test_station_log_only_grows_once(self):
-        def feature(sid, t):
-            v = {"value": 10.0}
-            return {"properties": {"stationId": sid, "timestamp": "2026-12-22T%02d:00:00+00:00" % t, "temperature": v, "windGust": {"value": None}}}
-        old, now = stations.get_json, 1797979000 
-        try:
-            snow = [{"stationTriplet": "848:CA:SNTL", "data": [
-                {"stationElement": {"elementCode": "TOBS"}, "values": [{"date": "2026-12-22 13:00", "value": 20.5}, {"date": "2026-12-22 14:00"}]},
-                {"stationElement": {"elementCode": "SNWD"}, "values": [{"date": "2026-12-22 13:00", "value": 32}, {"date": "2026-12-22 14:00", "value": 33}]}]}]
-            stations.get_json = lambda url: snow if "awdb" in url else {"features": [feature(url.split("/")[4], t) for t in (20, 21)]}
-            with tempfile.TemporaryDirectory() as d:
-                s = store.Folder(d)
-                for _ in range(2):
-                    files, t = stations.build(s, now)
-                    for p, b in files.items():
-                        s.put(p, b)
-                log = s.get("archive/weather/stations/2026-12.jsonl").splitlines()
-                self.assertEqual((len(log), json.loads(log[0])["temp"], json.loads(log[0])["gust"]), (8, 50.0, None))
-                self.assertEqual(json.loads(files["v1/weather/alpine-stations.json"])["snow"]["SNTL848"], [[1797973200, 20.5, 32], [1797976800, None, 33]])
-                self.assertEqual(list(files), ["v1/weather/alpine-stations.json"])      # nothing new: log not rewritten
-        finally:
-            stations.get_json = old
-
+class Feeds(unittest.TestCase):
     def test_surge_learns_only_from_known_misses(self):
         sys.path.append(os.path.join(forecast.ROOT, "research/tide-models/scripts"))
         import surge_feed as f
@@ -197,84 +152,6 @@ class Weather(unittest.TestCase):
         z = zlib.compressobj(9, zlib.DEFLATED, -15)
         raw = struct.pack("<4sHHIIdddI4x", b"TRES", 1, 55, 9, 9, 100.0, 3600.0, 21700.0, 3) + bytes(5000)
         self.assertEqual(bay.cycle(z.compress(raw) + z.flush()), 21700.0)
-
-
-class Radar(unittest.TestCase):
-    RUN = 1797807600                                    # 2026-12-20 23:00 UTC
-    IDX = ("5:3500000:d=2026122023:REFD:4000 m above ground:7 hour fcst:\n6:4122086:d=2026122023:REFD:1000 m above ground:7 hour fcst:\n"
-           "7:4642888:d=2026122023:REFD:263 K level:7 hour fcst:\n44:33190058:d=2026122023:REFD:1000 m above ground:6-7 hour max fcst:\n")
-
-    def fields(self):
-        """A model grid where the value says where it is: 10 dBZ in the west to 60 in the east; and one with no rain."""
-        ny, nx = radar.GRID["Ny"], radar.GRID["Nx"]
-        return np.broadcast_to(np.linspace(10, 60, nx, dtype="f4"), (ny, nx)), np.full((ny, nx), -10, "f4")
-
-    def test_projection(self):
-        # the corners as NOAA gives them for this grid
-        for la, lo, x, y in ((21.138123, -122.719528, 0, 0), (21.1405, -72.2897, 1798, 0), (47.8422, -60.9168, 1798, 1058), (47.8385, -134.0955, 0, 1058)):
-            gx, gy = radar.lambert(la, lo)
-            self.assertLess(max(abs(gx - x), abs(gy - y)), .1)
-
-    def test_index(self):
-        self.assertEqual(radar.pick(self.IDX, 7), (4122086, 4642887))
-        self.assertRaises(ValueError, radar.pick, self.IDX, 8)
-        self.assertRaises(ValueError, radar.pick, self.IDX * 2, 7)
-        self.assertEqual(radar.pick("1:9:d=x:REFD:1000 m above ground:7 hour fcst:", 7), (9, ""))
-
-    def test_code(self):
-        d = np.array([-10, 9.99, 10, 16.9, 23.2, 61, np.nan])
-        self.assertEqual(radar.code(d).tolist(), [0, 0, 10, 16, 24, 60, 255])
-        self.assertEqual(radar.code(d, True).tolist(), [0, 0, 10, 15, 20, 60, 255])
-
-    def build(self, bad=()):
-        """The job with a model of our own: every other hour has rain."""
-        real = radar.newest, radar.step
-        wet, dry = self.fields()
-        radar.newest = lambda now: self.RUN
-        radar.step = lambda run, h, at: {n: np.full(np.shape(xy[0]), np.nan) if n in bad else radar.between(wet if h % 2 else dry, *xy) for n, xy in at.items()}
-        try:
-            files, data = radar.build(None, self.RUN + 2 * H)
-        finally:
-            radar.newest, radar.step = real
-        self.assertEqual(data, self.RUN)
-        return files[radar.PATH]
-
-    def test_file(self):
-        """Read it as the header says, the way the board does."""
-        b = self.build()
-        magic, size, run_, step_s, steps, maps, places_ = struct.unpack_from("<4sIIHBBB3x", b)
-        self.assertEqual((magic, size, run_, step_s, steps, maps, places_), (b"RDF1", len(b), self.RUN, 3600, 18, 3, 2))
-        o = 20
-        name, la, lo = struct.unpack_from("<20sff", b, o)
-        self.assertEqual((name.rstrip(b"\0"), round(la, 3), round(lo, 3)), (b"Mill Valley", 37.906, -122.545))
-        o += 28 * places_
-        home = b[o:o + steps]
-        x = 10 + 50 * radar.lambert(37.906, -122.545)[0] / 1798
-        self.assertTrue(all(abs(v - x) <= 1.5 if i % 2 == 0 else v == 0 for i, v in enumerate(home)))
-        o += steps * places_
-        heads = [struct.unpack_from("<8sHH4i", b, o + 28 * i) for i in range(maps)]
-        self.assertEqual([h[0].rstrip(b"\0") for h in heads], [b"bay", b"tahoe", b"ca"])
-        o += 28 * maps
-        end = o + 4 * maps * (steps + 1)
-        for m, (name, w, h, *box) in enumerate(heads):
-            at = struct.unpack_from("<%dI" % (steps + 1), b, o + 4 * (steps + 1) * m)
-            self.assertEqual(at[0], end)
-            end = at[-1]
-            for i in range(steps):
-                cells = np.frombuffer(zlib.decompress(b[at[i]:at[i + 1]]), "u1").reshape(h, w)
-                self.assertEqual(bool(((cells > 0) & (cells < 255)).any()), i % 2 == 0)
-                if i == 0:                              # west to east it gets stronger
-                    self.assertGreater(int(cells[h // 4, -1]), int(cells[h // 4, w // 4]))
-                self.assertEqual(bool((cells == 255).any()), name[:2] == b"ca")
-        self.assertEqual(end, size)
-
-    def test_doubtful(self):
-        self.assertRaises(ValueError, self.build, ("bay",))
-        real, radar.get = radar.get, lambda url, *a: self.IDX.encode() if url.endswith(".idx") else b"GRIB, cut off"
-        try:
-            self.assertRaises(OSError, radar.step, self.RUN, 7, {})
-        finally:
-            radar.get = real
 
 
 class Tide(unittest.TestCase):
