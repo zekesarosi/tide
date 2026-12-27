@@ -13,6 +13,7 @@ is due, so a missed tick is made up at the next one. That is the main difference
 | `v1/tide/forecast-9414290.json` | anything that shows the San Francisco tide: total level, highs and lows, flood odds, 90 days (`jobs/forecast.py`) | hourly |
 | `v1/tide/presto-9414290.json`, `presto-calendar-9414290.json` | the Presto's tide app: the same forecast, compact ([formats](../integrations/presto/README.md)) | hourly |
 | `v1/tide/drivers-9414290.json` | tide app: what pushes San Francisco's water above or below the tide table, by cause, 90 days back to 7 ahead (`jobs/drivers.py`) | every 3 h |
+| `v1/ocean/pacific-ssh.deflate` | tide app's map: Pacific sea surface height from satellites, every 5th day of the last 90 and the latest (`jobs/pacific.py`) | daily, when NOAA has it |
 | `v1/tide/scores.json` | how the issued forecasts compared with the gauge, last 60 days (`jobs/scores.py`) | every 6 h |
 | `v1/status.json` | when each was made, and `late` if it is overdue | after each run |
 | `archive/...` | every surge forecast issued, the first week of every third water level forecast, and a score sheet a day | |
