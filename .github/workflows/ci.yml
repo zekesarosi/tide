@@ -1,8 +1,11 @@
 name: CI
 
+# Once per change: a branch is tested through its pull request, main after a merge.
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   tidekit-linux:
