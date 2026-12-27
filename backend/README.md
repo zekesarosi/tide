@@ -1,6 +1,6 @@
 # Shared backend
 
-Builds the data that the tide app and the Presto displays can't work out for themselves, and publishes it as plain files.
+Builds the tide data that the tide app and the Presto displays can't work out for themselves, and publishes it as plain files.
 There is no API server: clients read files, so they keep working when a job fails, just with an older file.
 
 One scheduler entry runs `run.py tick` every 15 minutes. It compares what is published with what should be, and runs what
@@ -13,12 +13,11 @@ is due, so a missed tick is made up at the next one. That is the main difference
 | `v1/tide/forecast-9414290.json` | anything that shows the San Francisco tide: total level, highs and lows, flood odds, 90 days (`jobs/forecast.py`) | hourly |
 | `v1/tide/presto-9414290.json`, `presto-calendar-9414290.json` | the Presto's tide app: the same forecast, compact ([formats](../integrations/presto/README.md)) | hourly |
 | `v1/tide/scores.json` | how the issued forecasts compared with the gauge, last 60 days (`jobs/scores.py`) | every 6 h |
-| `v1/weather/ar.bin`, `ar.json` | atmospheric river map and coast forecast (`jobs/ar.py`) | each GFS run, 4 a day |
-| `v1/weather/radar.bin` | forecast radar for the weather maps, 18 hours, from NOAA's HRRR (`jobs/radar.py`) | hourly |
-| `v1/weather/forecast.json` | 5-day forecasts for the Sierra and Marin places, as published in NOAA's NBM (`jobs/places.py`) | 4 a day |
-| `v1/weather/alpine-stations.json` | ridge and base readings, and snow depth from the snow stations nearby, last 24 h (`jobs/stations.py`) | every 15 min |
 | `v1/status.json` | when each was made, and `late` if it is overdue | after each run |
-| `archive/...` | every surge, river and Alpine forecast issued, the first week of every third water level forecast, a score sheet a day, and all station readings | |
+| `archive/...` | every surge forecast issued, the first week of every third water level forecast, and a score sheet a day | |
+
+The Presto's weather feeds (`v1/weather/`) were made here until December 2026. The Presto repo's own backend makes them now;
+boards read them there from Firmware 6 on.
 
 Formats are described at the top of each job. A change that breaks a reader goes under `v2/`, with `v1/` kept going.
 
@@ -50,7 +49,6 @@ Installed builds keep reading the GitHub releases, so those must stay alive unti
   GitHub copy is published if it is newer. For a dependable, or commercial, feed, get a key and store it in Secret Manager
   as `OPEN_METEO_API_KEY` before deploying.
 - **When something breaks:** the job's execution fails and the cause is in its log. No alert is set up yet.
-- The river categories are our estimate from one model with 6-hourly steps, not an official forecast.
 
 ## Add a job, test
 Add `jobs/NAME.py` with a `build(store, now)` returning `({path: bytes}, data time)`, and list it in `jobs/__init__.py`.
@@ -58,5 +56,5 @@ Raise on anything doubtful: the last good file then stays.
 ```sh
 pip install -r backend/requirements.txt
 python3 -m unittest discover backend/test
-python3 backend/run.py run ar --store out/      # one job, live, into a folder
+python3 backend/run.py run bay --store out/     # one job, live, into a folder
 ```

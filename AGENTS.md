@@ -18,7 +18,8 @@ xcodebuildmcp simulator build-and-run \
 - Pipe raw `xcodebuild` through `xcbeautify` if you use it directly.
 - No secrets are needed for the simulator. Without `Config/Secrets.xcconfig`, Settings shows a "Developer contact is not configured" warning (expected).
 
-- The backend (`backend/`, Python) builds the feeds this app and the Presto displays read: see `backend/README.md`.
+- The backend (`backend/`, Python) builds the tide feeds this app and the Presto displays read: see `backend/README.md`.
+  The Presto's weather feeds come from the Presto repo's own backend.
   Tests: `python3 -m unittest discover backend/test` (needs numpy, no network).
 
 ## Driving the simulator (Xcode 27 gotchas)
