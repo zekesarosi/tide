@@ -37,7 +37,7 @@ final class BayModel {
     }
 
     /// Mean high-water lag vs San Francisco, for the station screen's entry card.
-    func highLag(code: String) -> TimeInterval? { analysis?.station(code: code)?.offsets?.high?.mean }
+    func highLag(code: String) -> TimeInterval? { analysis?.station(code: code)?.highWaterLag }
 }
 
 /// One tidal day (24 h 50 min, so the day's last high returns to where it

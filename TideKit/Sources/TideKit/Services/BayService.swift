@@ -22,6 +22,12 @@ public struct BayStationAnalysis: Sendable, Identifiable {
     public var observedLow: LagStatistics?
     /// Recent observed water levels (6-minute, same datum), empty if none.
     public let observed: TimeSeries
+
+    /// How long after San Francisco high water comes here: the measured delay
+    /// where the app has one (`DelayedStation`), otherwise the tide tables' mean.
+    public var highWaterLag: TimeInterval? {
+        DelayedStation.all.first { $0.code == station.code }?.delay ?? offsets?.high?.mean
+    }
 }
 
 /// Everything the Bay view shows: each station's tide and its timing

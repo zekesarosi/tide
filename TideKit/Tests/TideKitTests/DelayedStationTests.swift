@@ -70,5 +70,12 @@ final class DelayedStationTests: XCTestCase {
             guard let v = a.total.value(at: p.date - delay) else { continue }
             XCTAssertEqual(p.value, v, accuracy: 0.02)
         }
+
+        // Every forecast high and low is the one event for its line in the tide table, so all surfaces give one time.
+        let table = b.astronomical.extrema().filter { $0.date > now && $0.date < b.horizon }
+        XCTAssertGreaterThan(table.count, 5)
+        XCTAssertEqual(table.compactMap { b.event(for: $0) }, b.events)
+        let past = try XCTUnwrap(b.astronomical.extrema().first { $0.date < now - 6 * 3_600 })
+        XCTAssertNil(b.event(for: past))
     }
 }
