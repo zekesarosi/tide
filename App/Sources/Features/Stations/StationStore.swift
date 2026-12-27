@@ -20,8 +20,9 @@ final class StationStore {
 
     init() {
         if let cached = cache.load() {
-            stations = cached.stations
-            grouped = Self.group(cached.stations)
+            // Catalogues saved by older versions lack the delayed stations.
+            stations = DelayedStation.adding(to: cached.stations)
+            grouped = Self.group(stations)
             lastRefresh = cached.saved
         }
     }

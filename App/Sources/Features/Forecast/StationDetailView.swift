@@ -117,7 +117,9 @@ struct StationDetailView: View {
     private var subtitle: String {
         var parts: [String] = []
         if let r = station.region, !r.isEmpty { parts.append(r) }
-        if station.source == .noaaCoops { parts.append("NOAA \(station.code)") } else { parts.append(DataSourceInfo.info(station.source).agency) }
+        if let d = DelayedStation.following(station) {
+            parts.append("\(d.gaugeName) gauge + \(d.delayMinutes) min")
+        } else if station.source == .noaaCoops { parts.append("NOAA \(station.code)") } else { parts.append(DataSourceInfo.info(station.source).agency) }
         if let f = model.forecast { parts.append("Updated \(Fmt.smartTime(f.issued, in: tz))") }
         return parts.joined(separator: " · ")
     }

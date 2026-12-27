@@ -80,7 +80,7 @@ public final class ForecastService: Sendable {
             stations += value ?? []
             if let status { sources.append(status) }
         }
-        return (stations, sources)
+        return (DelayedStation.adding(to: stations), sources)
     }
 
     // MARK: Forecast
@@ -97,13 +97,14 @@ public final class ForecastService: Sendable {
         return result
     }
 
-    private func sharedContext(_ station: Station, _ options: ForecastOptions, _ now: Date) async
+    /// - Parameter gauge: where to take the weather, if not at `station` (see `DelayedStation`).
+    private func sharedContext(_ station: Station, _ options: ForecastOptions, _ now: Date, gauge: Station? = nil) async
         -> (forcing: [MetSample]?, alerts: [WeatherAlert]?, storms: [TropicalCyclone]?, sources: [SourceStatus]) {
         // Always the full weather-model range: the same request whatever the
         // horizon, so the app and widget share one cached copy per model run.
         // (Beyond 16 days the forecast is the outlook, which needs no weather.)
         async let forcing = Self.capture(.openMeteo, "pressure & wind") {
-            try await self.openMeteo.forcing(latitude: station.latitude, longitude: station.longitude,
+            try await self.openMeteo.forcing(latitude: (gauge ?? station).latitude, longitude: (gauge ?? station).longitude,
                                              pastDays: TotalWaterLevelForecaster.trainingDays + 3, forecastDays: 16)
         }
         // NWS alerts cover US locations only.
@@ -117,7 +118,12 @@ public final class ForecastService: Sendable {
     }
 
     private func noaaForecast(_ station: Station, _ options: ForecastOptions, _ now: Date) async throws -> ForecastResult {
-        let code = station.code
+        // A delayed station takes everything from its gauge and shifts the tide and
+        // the water levels. The surge itself changes too slowly for minutes to matter.
+        let delayed = DelayedStation.following(station)
+        let gauge = delayed?.gauge(for: station) ?? station
+        let delay = delayed?.delay ?? 0
+        let code = gauge.code
         let datum: TidalDatum = station.isTidal ? options.datum : .igld
         let obsStart = now - Double(TotalWaterLevelForecaster.trainingDays + 2) * 86_400
 
@@ -125,15 +131,15 @@ public final class ForecastService: Sendable {
         async let datums = Self.capture(.noaaCoops, "datums") { try await self.coops.datums(station: code) }
         async let flood = Self.capture(.noaaCoops, "flood thresholds") { try await self.coops.floodThresholds(station: code) }
         async let obs = Self.capture(.noaaCoops, "observations") {
-            try await self.observed(key: "\(station.id)|\(datum.rawValue)", from: obsStart, to: now) { a, b in
+            try await self.observed(key: "\(gauge.id)|\(datum.rawValue)", from: obsStart, to: now) { a, b in
                 try await self.coops.observedWaterLevels(station: code, from: a, to: b, datum: datum)
             }
         }
-        async let official = (options.blendOfficialGuidance && station.nwsLID != nil)
-            ? Self.capture(.nwps, "official forecast") { try await self.nwps.forecast(lid: station.nwsLID!) }
+        async let official = (options.blendOfficialGuidance && gauge.nwsLID != nil)
+            ? Self.capture(.nwps, "official forecast") { try await self.nwps.forecast(lid: gauge.nwsLID!) }
             : (nil, nil)
-        async let ctx = sharedContext(station, options, now)
-        async let feed = station.isTidal ? surgeFeedForecast(station) : (nil, nil)
+        async let ctx = sharedContext(station, options, now, gauge: gauge)
+        async let feed = station.isTidal ? surgeFeedForecast(gauge) : (nil, nil)
 
         let (constituents, harconStatus) = await harcon
         let (datumSet, datumStatus) = await datums
@@ -153,7 +159,7 @@ public final class ForecastService: Sendable {
             guard let msl = datumSet?.offset(of: .msl, relativeTo: datum) else {
                 throw APIError.provider(source: .noaaCoops, message: "Datum \(datum.rawValue) is not published for \(station.name).")
             }
-            let predictor = HarmonicPredictor(constituents: constituents, meanLevel: msl)
+            let predictor = HarmonicPredictor(constituents: delay == 0 ? constituents : constituents.map { $0.delayed(by: delay) }, meanLevel: msl)
             if !predictor.unresolvedConstituents.isEmpty {
                 sources.append(SourceStatus(source: .noaaCoops, component: "harmonic constants", ok: true,
                                             message: "Ignored unrecognised constituents: \(predictor.unresolvedConstituents.joined(separator: ", "))"))
@@ -166,11 +172,24 @@ public final class ForecastService: Sendable {
         var thresholds: FloodThresholds?
         if let f = floodLevels ?? nil, let d = datumSet { thresholds = f.converted(to: datum, using: d) }
 
+        var levels = observations ?? .empty
+        var guidance = off ?? nil
+        if delay != 0 {
+            // The newest readings can land just ahead of now: they come back on the next refresh.
+            levels = levels.delayed(by: delay).sliced(from: .distantPast, to: now)
+            if let g = guidance {
+                guidance?.observed = g.observed.delayed(by: delay)
+                guidance?.forecast = g.forecast.delayed(by: delay)
+            }
+        }
+
         let input = ForecastInputs(station: station, datum: datum, issueTime: now, horizonHours: options.horizonHours,
-                                   astronomical: astronomical, observations: observations ?? .empty,
-                                   forcing: context.forcing ?? [], official: off ?? nil, thresholds: thresholds,
+                                   astronomical: astronomical, observations: levels,
+                                   forcing: context.forcing ?? [], official: guidance, thresholds: thresholds,
                                    alerts: context.alerts ?? [], storms: context.storms ?? [], surgeFeed: feedForecast ?? nil)
-        return ForecastResult(forecast: TotalWaterLevelForecaster.forecast(input), sources: sources, datum: datum, datums: datumSet)
+        var forecast = TotalWaterLevelForecaster.forecast(input)
+        if let delayed { forecast.notes.insert(delayed.note, at: 0) }
+        return ForecastResult(forecast: forecast, sources: sources, datum: datum, datums: datumSet)
     }
 
     /// The feed's forecast for `station`, with a status only for stations the feed
