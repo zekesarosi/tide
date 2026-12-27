@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import numpy as np                                      # noqa: E402
 import run, store                                       # noqa: E402
-from jobs import bay, drivers, forecast, scores, surge    # noqa: E402
+from jobs import bay, drivers, forecast, pacific, scores, surge  # noqa: E402
 from jobs.base import Job                               # noqa: E402
 
 H = 3600
@@ -423,6 +423,101 @@ class Drivers(unittest.TestCase):
         self.assertIn("held since", " ".join(d["notes"]))
         ocean = d["hourly"]["parts"]["ocean"][(end - 11 * H - d["hourly"]["start"]) // H:]
         self.assertLess(max(ocean) - min(ocean), .002)                          # what is left is El Niño's slow change
+
+
+class Pacific(unittest.TestCase):
+    DAY = 86400
+    LAST = 20812 * 86400                                                        # not divisible by 5
+
+    def setUp(self):
+        self.real, pacific.get = pacific.get, self.answer
+        self.have = [self.LAST - k * self.DAY for k in range(110, -1, -1)]
+        self.asked, self.down, self.blank, self.shift = [], set(), False, 0.0
+
+    def tearDown(self):
+        pacific.get = self.real
+
+    def answer(self, url, **kw):
+        """ERDDAP, with a height that tells where and when it is; a block of land; one lone cell in the middle of it."""
+        import netCDF4, re
+        kind, q = urllib.parse.unquote(url.split("noaacwBLENDEDsshDaily.")[1]).split("?")
+        if kind == "csv":
+            return ("time\nUTC\n" + "\n".join(pacific.iso(t) for t in self.have)).encode()
+        t, a, b, west, east = re.fullmatch(r"sla\[\((.*?)\)\]\[\((.*?)\):1:\((.*?)\)\]\[\((.*?)\):1:\((.*?)\)\]", q).groups()
+        t = scores.unix(t)
+        self.asked.append(t)
+        if t in self.down:
+            raise OSError("down")
+        lat, lon = (np.arange(float(x), float(y) + .1, .25) for x, y in ((a, b), (west, east)))
+        x = lon % 360
+        v = lat[:, None] / 200 + (x - 200) / 1000 + (t - self.LAST) / self.DAY / 1000 + self.shift
+        v[np.ix_(lat > 50, x > 200)] = np.nan
+        v[np.ix_(abs(lat - 55.125) < .01, abs(x - 250.125) < .01)] = .1
+        if self.blank:
+            v[:] = np.nan
+        d = netCDF4.Dataset("x.nc", "w", format="NETCDF3_CLASSIC", memory=1000)
+        for name, val in (("time", [t]), ("latitude", lat), ("longitude", lon)):
+            d.createDimension(name, len(val))
+            d.createVariable(name, "f8", (name,))[:] = val
+        d.createVariable("sla", "f8", ("time", "latitude", "longitude"), fill_value=-3.2767)[:] = np.ma.masked_invalid(v[None])
+        return bytes(d.close())
+
+    def test_format(self):
+        with tempfile.TemporaryDirectory() as d:
+            files, t = pacific.build(store.Folder(d), self.LAST + 1.5 * self.DAY)
+        raw = zlib.decompress(files[pacific.PATH], -15)
+        n, = struct.unpack("<I", raw[:4])
+        h = json.loads(raw[4:4 + n])
+        self.assertEqual((t, h["times"][-1], len(h["times"])), (self.LAST, self.LAST, 19))
+        self.assertEqual({(x // self.DAY) % 5 for x in h["times"][:-1]}, {0})
+        self.assertTrue(h["times"][0] >= self.LAST - 90 * self.DAY and h["times"] == sorted(h["times"]))
+        self.assertEqual((h["width"], h["height"], len(raw)), (341, 161, 4 + n + 19 * 341 * 161))
+        at = lambda k, lat, lon: struct.unpack_from("b", raw, 4 + n + (k * 161 + int((lat + 20) * 2)) * 341 + int((lon - 120) * 2))[0]
+        for lat, lon in ((37.5, 236.5), (-20, 120), (0, 180), (10, 180.5), (0, 290)):     # both sides of the date line, and the corners
+            self.assertAlmostEqual(at(18, lat, lon) * h["unit_m"], lat / 200 + (lon - 200) / 1000, delta=.0026)
+        self.assertAlmostEqual((at(18, 0, 250) - at(0, 0, 250)) * h["unit_m"], (self.LAST - h["times"][0]) / self.DAY / 1000, delta=.0051)
+        self.assertEqual((at(18, 58, 250), at(18, 55, 250)), (-128, 20))         # land, and a cell with one value in it
+
+    def test_reuse(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = store.Folder(d)
+            def go(now):
+                self.asked = []
+                files, _ = pacific.build(s, now)
+                s.put(pacific.PATH, files[pacific.PATH])
+                return sorted(set(self.asked)), sorted(pacific.decode(files[pacific.PATH]))
+            now = self.LAST + self.DAY
+            self.assertEqual(len(go(now)[0]), 19)
+            self.assertEqual(go(now)[0], [])                                    # nothing new
+            for k in range(1, 8):                                               # a week of days: the 5th stays, fetched again once
+                self.have.append(self.LAST + k * self.DAY)
+                asked, times = go(now + k * self.DAY)
+                before = self.have[-2]
+                self.assertEqual(asked, [before, self.have[-1]] if before // self.DAY % 5 == 0 else [self.have[-1]])
+                self.assertEqual(times, pacific.wanted(self.have))
+            s.put(pacific.PATH, b"rubbish")
+            self.assertEqual(len(go(now + 7 * self.DAY)[0]), len(times))
+
+    def test_missing_days(self):
+        gone = self.LAST - 2 * self.DAY                                         # the last "5th" day
+        self.assertEqual(gone // self.DAY % 5, 0)
+        self.have.remove(gone)
+        self.assertIn(gone - self.DAY, pacific.wanted(self.have))
+        self.down = {gone - self.DAY}                                           # one old day fails: the rest goes out
+        with tempfile.TemporaryDirectory() as d:
+            body = pacific.build(store.Folder(d), self.LAST)[0][pacific.PATH]
+        self.assertEqual(len(pacific.decode(body)), 18)
+
+    def test_doubtful(self):
+        with tempfile.TemporaryDirectory() as d:
+            fails = lambda now: self.assertRaises(Exception, pacific.build, store.Folder(d), now)
+            fails(self.LAST + 11 * self.DAY)                                    # old
+            self.down = {self.LAST}
+            fails(self.LAST)
+            self.down, self.blank = set(), True
+            fails(self.LAST)
+            self.blank, self.shift = False, .9
+            fails(self.LAST)
 
 
 if __name__ == "__main__":
