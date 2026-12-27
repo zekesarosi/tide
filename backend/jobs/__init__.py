@@ -1,4 +1,4 @@
-from . import bay, forecast, scores, surge
+from . import bay, drivers, forecast, scores, surge
 
-# The forecast uses the surge feed: after it.
-ALL = [bay.JOB, surge.JOB, forecast.JOB, scores.JOB]
+# The forecast uses the surge feed, and the drivers the forecast: in that order.
+ALL = [bay.JOB, surge.JOB, forecast.JOB, drivers.JOB, scores.JOB]

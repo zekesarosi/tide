@@ -169,6 +169,7 @@ cd research/tide-models
 Training and scoring alone: `scripts/server_run.sh` (`FROM=<step>` to restart part way).
 The served model: `scripts/export_feed_model.py` → `feed/ridge_sf.json`. Then `scripts/check_feed.py`
 checks it, and `scripts/surge_feed.py --out out/surge-feed.json` runs the live feed once.
+The split into causes: `scripts/export_drivers.py` → `feed/drivers_sf.json`, read by `backend/jobs/drivers.py`.
 
 Single steps: `scripts/build_dataset.py`, `scripts/baselines.py main early`,
 `scripts/tabular.py main [--aug]`, `scripts/deep.py main [--aug] [--seeds N]`,

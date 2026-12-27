@@ -12,6 +12,7 @@ is due, so a missed tick is made up at the next one. That is the main difference
 | `v1/tide/sfbay.residual.deflate` | tide app, `TIDE_BAY_LIVE_URL` ([format](../docs/SFBAY.md)) | each NOAA SFBOFS run, 4 a day |
 | `v1/tide/forecast-9414290.json` | anything that shows the San Francisco tide: total level, highs and lows, flood odds, 90 days (`jobs/forecast.py`) | hourly |
 | `v1/tide/presto-9414290.json`, `presto-calendar-9414290.json` | the Presto's tide app: the same forecast, compact ([formats](../integrations/presto/README.md)) | hourly |
+| `v1/tide/drivers-9414290.json` | tide app: what pushes San Francisco's water above or below the tide table, by cause, 90 days back to 7 ahead (`jobs/drivers.py`) | every 3 h |
 | `v1/tide/scores.json` | how the issued forecasts compared with the gauge, last 60 days (`jobs/scores.py`) | every 6 h |
 | `v1/status.json` | when each was made, and `late` if it is overdue | after each run |
 | `archive/...` | every surge forecast issued, the first week of every third water level forecast, and a score sheet a day | |
@@ -45,9 +46,12 @@ Installed builds keep reading the GitHub releases, so those must stay alive unti
   alone, which was served until December 2026.
 - **`method` in the forecast file** describes the engine's own model, used after day 7 or when `surge_from` is `device`;
   `persistenceOnly` means it had no weather, usually because Open-Meteo refused.
-- **Open-Meteo** (surge and forecast) limits its free tier by address, and cloud addresses are shared. When our run fails, the
+- **Open-Meteo** (surge, forecast and drivers) limits its free tier by address, and cloud addresses are shared. When our run fails, the
   GitHub copy is published if it is newer. For a dependable, or commercial, feed, get a key and store it in Secret Manager
   as `OPEN_METEO_API_KEY` before deploying.
+- **Drivers** is a fit, not a measurement: `research/tide-models/feed/drivers_sf.json`, made by `scripts/export_drivers.py`
+  there. It covers most of the change from day to day; "other" is what it can't place. One missing southern gauge is
+  estimated from the other two (which moves about 2 cm between "ocean" and "other" when it is Port San Luis), and the file's `notes` say so.
 - **When something breaks:** the job's execution fails and the cause is in its log. No alert is set up yet.
 
 ## Add a job, test

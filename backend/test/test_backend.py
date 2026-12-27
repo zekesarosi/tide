@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import numpy as np                                      # noqa: E402
 import run, store                                       # noqa: E402
-from jobs import bay, forecast, scores, surge             # noqa: E402
+from jobs import bay, drivers, forecast, scores, surge    # noqa: E402
 from jobs.base import Job                               # noqa: E402
 
 H = 3600
@@ -282,6 +282,147 @@ json.dump({"station": sys.argv[1], "datum": sys.argv[2], "issued": t + 60.5, "ex
                 forecast.engine = real
             self.assertEqual(sum(p in files for p in (forecast.PRESTO, forecast.CALENDAR)), extra)
             self.assertFalse(set(json.loads(files[forecast.PATH])) & set(forecast.FOR_PRESTO))
+
+
+class Drivers(unittest.TestCase):
+    """The whole job on made-up answers from every source."""
+    NOW = 1797984000 + 1500                                                     # 25 minutes past an hour
+    T = NOW // H * H
+
+    def setUp(self):
+        sys.path.append(os.path.join(forecast.ROOT, "research/tide-models/scripts"))
+        import surge_feed
+        self.f, self.real, self.sleep = surge_feed, surge_feed.http_get, drivers.time.sleep
+        surge_feed.http_get, drivers.time.sleep = self.answer, lambda s: None    # one time module: surge_feed's too
+        self.asked, self.down, self.gap, self.river_end, self.jump = [], set(), {}, self.T - 86400, 0.0
+
+    def tearDown(self):
+        self.f.http_get, drivers.time.sleep = self.real, self.sleep
+
+    def level(self, code, t):
+        import math
+        slow = math.sin(t / (9 * 86400)) * .05
+        return .2 + slow + {"9410170": .01, "9410660": .02, "9412110": -.01}.get(code, .03)
+
+    def tide(self, t):
+        import math
+        return 1 + .8 * math.cos(t / (12.42 * H) * 2 * math.pi)
+
+    def answer(self, url, p=None, **kw):
+        import calendar, math
+        p = p or {}
+        what = p.get("station") or p.get("models") or p.get("sites") or "nino"
+        self.asked.append((what, p.get("product")))
+        if what in self.down:
+            raise RuntimeError("down")
+        gm = scores.time.gmtime
+        fmt = lambda t, f: scores.time.strftime(f, gm(t))
+        day = lambda x, f="%Y-%m-%d": calendar.timegm(scores.time.strptime(x, f))
+        if what == "nino":
+            wed = self.T // 86400 * 86400 - 6 * 86400
+            row = lambda t: " " + fmt(t, "%d%b%Y").upper() + "     20.0-0.5     24.0-0.8     26.0 1.1     28.5 0.6"
+            return "\n".join(["  Weekly SST data", *(row(wed - k * 7 * 86400) for k in range(60, -1, -1))]).encode()
+        if "station" in p:
+            a, b = day(p["begin_date"], "%Y%m%d"), day(p["end_date"], "%Y%m%d") + 86400
+            pred, six = p["product"] == "predictions", p["product"] == "water_level"
+            if p["product"] == "hourly_height":
+                b = min(b, self.T - 40 * 86400)                                 # verified weeks later
+            lo, hi = self.gap.get(what, (0, 0))
+            rows = [f"{fmt(t, '%Y-%m-%d %H:%M')},{self.tide(t) + (0 if pred else self.level(what, t)):.4f}"
+                    for t in range(a, b if pred else min(b, self.NOW), 360 if six else H) if pred or not lo <= t < hi]
+            return "\n".join(["Date Time, " + ("Prediction" if pred else "Water Level"), *rows]).encode()
+        if "sites" in p:
+            days = range(day(p["startDT"]), min(day(p["endDT"]), self.river_end) + 1, 86400)
+            return json.dumps({"value": {"timeSeries": [{"values": [{"value": [
+                {"dateTime": fmt(t, "%Y-%m-%dT00:00:00"), "value": "9000"} for t in days]}]}]}}).encode()
+        t0 = self.T // 86400 * 86400
+        a, b = (day(p["start_date"]), day(p["end_date"]) + 86400) if "start_date" in p else (t0 - p["past_days"] * 86400, t0 + p["forecast_days"] * 86400)
+        ts = range(a, b, H)
+        one = {"time": [fmt(t, "%Y-%m-%dT%H:%M") for t in ts], "pressure_msl": [1016 + 9 * math.sin(t / 2e5) for t in ts],
+               "wind_speed_10m": [6 + 4 * math.sin(t / 1.3e5) for t in ts], "wind_direction_10m": [300 + 40 * math.sin(t / 3e5) for t in ts]}
+        return json.dumps([{"hourly": one}] * len(p["latitude"].split(","))).encode()
+
+    def run_it(self, **change):
+        f = {"issued": self.NOW - 1200, "surge_from": "feed", **change}
+        f.setdefault("total", [[f["issued"] + k * 600, self.tide(f["issued"] + k * 600) + self.level("9414290", f["issued"] + k * 600) + self.jump]
+                               for k in range(9 * 144)])
+        with tempfile.TemporaryDirectory() as d:
+            s = store.Folder(d)
+            s.put(forecast.PATH, json.dumps(f).encode())
+            files, t = drivers.build(s, self.NOW)
+        return json.loads(files[drivers.PATH])
+
+    def test_format_and_sum(self):
+        d = self.run_it()
+        self.assertEqual((d["station"], d["issued"], d["unit"], d["notes"]), ("9414290", self.NOW, "m", []))
+        h, day = d["hourly"], d["daily"]
+        self.assertEqual((h["start"], h["observed_until"], d["now"]["t"]), (self.T - 14 * 86400, self.T, self.T))
+        self.assertEqual(day["start"] % 86400, 8 * H)                           # midnight in San Francisco
+        self.assertTrue(0 <= self.T - (day["start"] + 90 * 86400) < 86400)
+        for x, n in ((h, 505), (day, 90), ({"total": [d["now"]["total"]], "parts": {k: [v] for k, v in d["now"]["parts"].items()}}, 1)):
+            self.assertEqual((len(x["total"]), {len(v) for v in x["parts"].values()}, set(x["parts"])), (n, {n}, set(drivers.IDS)))
+            for k, total in enumerate(x["total"]):
+                self.assertAlmostEqual(sum(v[k] for v in x["parts"].values()), total, places=6)
+        self.assertEqual(h["total"][336], d["now"]["total"])
+        self.assertAlmostEqual(h["total"][300], self.level("9414290", self.T - 36 * H), places=2)     # the tide is out of it
+        self.assertEqual({len(d["context"][k]) for k in ("pressure_hpa", "wind_u", "wind_v")}, {505})
+        self.assertEqual((d["context"]["nino12"], d["context"]["nino34"], d["context"]["outflow_m3s"]), (-.5, 1.1, 510))
+        self.assertEqual(set(d["sigma"]), set(drivers.IDS))
+        self.assertTrue(all(0 < v < .1 for v in d["sigma"].values()))
+        weather = [a for a in self.asked if a[0] in ("era5", "ecmwf_aifs025_single", "gfs_global")]
+        self.assertEqual(len(weather), 2)                                       # Open-Meteo counts them
+
+    def test_no_step_at_now(self):
+        self.jump = .2                                                          # the forecast starts far from the gauge
+        t = self.run_it()["hourly"]["total"]
+        self.assertLess(max(abs(b - a) for a, b in zip(t[310:360], t[311:361])), .02)
+        self.assertAlmostEqual(t[400] - self.level("9414290", self.T + 64 * H), .2, places=2)
+
+    def test_missing_inputs(self):
+        whole = self.run_it()
+        self.down = {"9410170"}                                                 # San Diego: the others stand in, and it says so
+        d = self.run_it()
+        self.assertIn("San Diego", " ".join(d["notes"]))
+        self.assertLess(max(abs(a - b) for a, b in zip(d["hourly"]["parts"]["ocean"], whole["hourly"]["parts"]["ocean"])), .02)
+        self.down = {"ecmwf_aifs025_single"}
+        self.assertIn("GFS", " ".join(self.run_it()["notes"]))
+        for gone in ({"9410170", "9410660", "9412110"}, {"9414290"}, {"era5"}, {"11447650"}, {"nino"}, {"ecmwf_aifs025_single", "gfs_global"}):
+            self.down = gone
+            with self.assertRaises(Exception, msg=gone):                        # never a zero part
+                self.run_it()
+
+    def test_old_inputs(self):
+        self.river_end = self.T - 7 * 86400
+        d = self.run_it()
+        self.assertEqual((len(d["notes"]), d["context"]["outflow_m3s"]), (2, 510))     # both rivers, held
+        self.river_end = self.T - 13 * 86400
+        with self.assertRaises(ValueError):
+            self.run_it()
+        self.river_end = self.T
+        with self.assertRaises(ValueError):                                     # an old forecast
+            self.run_it(issued=self.NOW - 7 * H)
+        self.assertEqual(len(self.run_it(surge_from="device")["notes"]), 1)
+        with self.assertRaises(ValueError), tempfile.TemporaryDirectory() as d:
+            drivers.build(store.Folder(d), self.NOW)                            # none at all
+
+    def test_gauge_gap(self):
+        self.gap = {"9414290": (self.T - 5 * 86400, self.T - 3 * 86400)}
+        d = self.run_it()
+        h = d["hourly"]
+        self.assertEqual([v is None for v in h["total"]], [v is None for v in h["parts"]["other"]])
+        self.assertTrue(20 < h["total"].count(None) < 49 and None not in h["parts"]["ocean"] and len(d["notes"]) == 1)
+        self.gap = {"9414290": (self.T - 8 * H, self.NOW)}                      # silent for 8 h: no idea what now is
+        with self.assertRaises(ValueError):
+            self.run_it()
+
+    def test_coast_held(self):
+        """The southern gauges have no future: their signal stays, and doesn't follow the forecast weather."""
+        end = self.T - 30 * H
+        self.gap = {g: (end, self.NOW) for g in ("9410170", "9410660", "9412110")}
+        d = self.run_it()
+        self.assertIn("held since", " ".join(d["notes"]))
+        ocean = d["hourly"]["parts"]["ocean"][(end - 11 * H - d["hourly"]["start"]) // H:]
+        self.assertLess(max(ocean) - min(ocean), .002)                          # what is left is El Niño's slow change
 
 
 if __name__ == "__main__":
