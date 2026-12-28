@@ -129,20 +129,46 @@ public final class BayService: Sendable {
                            stations: out, problems: problems)
     }
 
+    private func recentObservations(_ s: BayStation, _ obs: DateInterval) async -> (TimeSeries?, SourceStatus?) {
+        guard s.hasObservations else { return (nil, nil) }
+        return await ForecastService.capture(.noaaCoops, "\(s.shortName) observations") {
+            try await self.coops.observedWaterLevels(station: s.code, from: obs.start, to: obs.end, datum: .mllw)
+        }
+    }
+
     private func load(_ s: BayStation, window: DateInterval, observations obs: DateInterval) async -> Loaded {
         let code = s.code
-        async let harcon = ForecastService.capture(.noaaCoops, "\(s.shortName) harmonic constants") {
-            try await self.coops.harmonicConstituents(station: code)
+        // A task group, not `async let`: starting one here crashed now and then
+        // inside the Swift 6.1 runtime (swift_asyncLet_begin).
+        enum Part: Sendable {
+            case harcon([HarmonicConstituent]?, SourceStatus?), datums(DatumSet?, SourceStatus?), observed(TimeSeries?, SourceStatus?)
         }
-        async let datums = ForecastService.capture(.noaaCoops, "\(s.shortName) datums") {
-            try await self.coops.datums(station: code)
-        }
-        async let observed = s.hasObservations
-            ? ForecastService.capture(.noaaCoops, "\(s.shortName) observations") {
-                try await self.coops.observedWaterLevels(station: code, from: obs.start, to: obs.end, datum: .mllw)
+        var (c, cs): ([HarmonicConstituent]?, SourceStatus?) = (nil, nil)
+        var (d, ds): (DatumSet?, SourceStatus?) = (nil, nil)
+        var (o, os): (TimeSeries?, SourceStatus?) = (nil, nil)
+        await withTaskGroup(of: Part.self) { group in
+            group.addTask {
+                let r = await ForecastService.capture(.noaaCoops, "\(s.shortName) harmonic constants") { try await self.coops.harmonicConstituents(station: code) }
+                return .harcon(r.0, r.1)
             }
-            : (nil, nil)
-        let (c, cs) = await harcon, (d, ds) = await datums, (o, os) = await observed
+            group.addTask {
+                let r = await ForecastService.capture(.noaaCoops, "\(s.shortName) datums") { try await self.coops.datums(station: code) }
+                return .datums(r.0, r.1)
+            }
+            if s.hasObservations {
+                group.addTask {
+                    let r = await self.recentObservations(s, obs)
+                    return .observed(r.0, r.1)
+                }
+            }
+            for await part in group {
+                switch part {
+                case .harcon(let v, let st): (c, cs) = (v, st)
+                case .datums(let v, let st): (d, ds) = (v, st)
+                case .observed(let v, let st): (o, os) = (v, st)
+                }
+            }
+        }
         let problems = [cs, ds, os].compactMap { $0 }.filter { !$0.ok }
         guard let c, !c.isEmpty else {
             return Loaded(station: s, predictor: nil, datum: .msl, extremes: [], observed: .empty, problems: problems.isEmpty
