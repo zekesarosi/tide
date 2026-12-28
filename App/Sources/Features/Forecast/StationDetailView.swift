@@ -10,6 +10,9 @@ struct StationDetailView: View {
     @State private var model: ForecastViewModel
     /// Debug: `-ForecastMethodOpen YES` opens "How this forecast works" once the forecast loads.
     @State private var showMethod = false
+    /// Debug: `-WhyOpen YES` opens "What is moving the water" once its data loads.
+    @State private var showWhy = false
+    @State private var openedWhy = false
 
     init(station: Station) {
         _model = State(initialValue: ForecastViewModel(station: station))
@@ -82,12 +85,26 @@ struct StationDetailView: View {
             if loaded, UserDefaults.standard.bool(forKey: "ForecastMethodOpen") { showMethod = true }
             #endif
         }
+        .navigationDestination(isPresented: $showWhy) {
+            if let d = drivers(now) { WhyView(drivers: d, metric: unit != .feet, tz: tz, now: now) }
+        }
+        .task {
+            guard TideDrivers.covers(station) else { return }
+            while !Task.isCancelled {
+                await env.drivers.refresh()
+                #if DEBUG
+                if UserDefaults.standard.bool(forKey: "WhyOpen"), drivers(Date()) != nil, !openedWhy { openedWhy = true; showWhy = true }
+                #endif
+                try? await Task.sleep(for: .seconds(30 * 60))
+            }
+        }
         .task(id: settings.forecastOptions) {
             await model.keepCurrent(env.forecasts, options: settings.forecastOptions)
         }
     }
 
     private func reload() async {
+        if TideDrivers.covers(station) { await env.drivers.refresh() }
         await model.refresh(env.forecasts, options: settings.forecastOptions)
     }
 
@@ -141,39 +158,26 @@ struct StationDetailView: View {
         TideLineChart(forecast: f, unit: unit, tz: tz, now: now)
             .padding(.top, 14)
 
+        if let d = drivers(now), let i = d.index(at: now) {
+            NavigationLink {
+                WhyView(drivers: d, metric: unit != .feet, tz: tz, now: now)
+            } label: {
+                DriverPanel(drivers: d, index: i, metric: unit != .feet, tz: tz, now: now)
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 18)
+        }
+
         VStack(alignment: .leading, spacing: 12) {
             SectionLabel("Next tides")
-            NextTidesGrid(events: f.events, unit: unit, tz: tz, now: now)
-            NavigationLink {
-                AllTidesView(forecast: f, unit: unit, tz: tz)
-            } label: {
-                Text("All tides").frame(minHeight: 44)
-            }
+            NextTidesGrid(events: f.events.filter { $0.date > now }, unit: unit, tz: tz, now: now)
+            SectionLabel("Highest this week").padding(.top, 10)
+            HighestWaterSection(forecast: f, peak: model.peakEvent(after: now, within: 6.5 * 86_400), unit: unit, tz: tz)
         }
         .padding(.horizontal, Theme.margin)
         .padding(.top, Theme.sectionGap)
 
-        if SFBay.contains(station) {
-            BayEntryCard(station: station, highLag: env.bay.highLag(code: station.code))
-                .padding(.horizontal, Theme.margin)
-                .padding(.top, Theme.sectionGap)
-        }
-
-        VStack(alignment: .leading, spacing: 12) {
-            SectionLabel("Tide calendar")
-            TideCalendarView(forecast: f, unit: unit, tz: tz)
-        }
-        .padding(.horizontal, Theme.margin)
-        .padding(.top, Theme.sectionGap)
-
-        VStack(alignment: .leading, spacing: 12) {
-            SectionLabel("Highest water · \(Int((f.horizon.timeIntervalSince(now) / 86_400).rounded())) days")
-            HighestWaterSection(forecast: f, peak: model.peakEvent(after: now), unit: unit, tz: tz)
-        }
-        .padding(.horizontal, Theme.margin)
-        .padding(.top, 18)
-
-        if let point = model.components(at: now) {
+        if drivers(now) == nil, let point = model.components(at: now) {
             VStack(alignment: .leading, spacing: 12) {
                 SectionLabel((model.anomaly(at: now) ?? point.surge) >= 0 ? "Why the water is high" : "Why the water is low")
                 if let sentence = model.driverSentence(at: now) {
@@ -185,17 +189,30 @@ struct StationDetailView: View {
             .padding(.top, Theme.sectionGap)
         }
 
-        VStack(alignment: .leading, spacing: 8) {
-            SectionLabel("Confidence")
-            Text(confidenceText(f)).font(.subheadline)
+        VStack(spacing: 0) {
+            Hairline()
+            NavigationLink { AllTidesView(forecast: f, unit: unit, tz: tz) } label: { LinkRow(title: "All tides") }
+            Hairline()
+            NavigationLink {
+                ScrollView { TideCalendarView(forecast: f, unit: unit, tz: tz).padding(Theme.margin) }
+                    .background(Theme.surface)
+                    .navigationTitle("Tide calendar")
+                    .navigationBarTitleDisplayMode(.inline)
+            } label: { LinkRow(title: "Tide calendar") }
+            Hairline()
+            if SFBay.contains(station) {
+                Button { env.router.showBay(code: station.code) } label: { LinkRow(title: "San Francisco Bay map", detail: bayText) }
+                    .accessibilityHint("Shows the bay's tides on the map")
+                Hairline()
+            }
             if let result = model.result {
-                NavigationLink {
-                    ForecastDetailsView(result: result, unit: unit, tz: tz)
-                } label: {
-                    Text("How this forecast works").frame(minHeight: 44)
+                NavigationLink { ForecastDetailsView(result: result, unit: unit, tz: tz) } label: {
+                    LinkRow(title: "How this forecast works", detail: confidenceText(f))
                 }
+                Hairline()
             }
         }
+        .buttonStyle(.plain)
         .padding(.horizontal, Theme.margin)
         .padding(.top, Theme.sectionGap)
 
@@ -210,6 +227,14 @@ struct StationDetailView: View {
     }
 
     // MARK: Pieces
+
+    /// The measured causes, where the station has them; else the on-device explanation stands in.
+    private func drivers(_ now: Date) -> TideDrivers? { env.drivers.current(for: station, at: now) }
+
+    private var bayText: String {
+        guard station.code != SFBay.referenceCode, let lag = env.bay.highLag(code: station.code) else { return "Watch the tide move through the bay." }
+        return "High water here comes \(Fmt.lagSpoken(lag)) than at San Francisco."
+    }
 
     @ViewBuilder
     private func callouts(_ f: WaterLevelForecast) -> some View {
@@ -233,8 +258,8 @@ struct StationDetailView: View {
             if let r = model.reading(at: now) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(number(r.value))
-                        .font(.reading(76))
-                        .tracking(-1)
+                        .font(.reading(92))
+                        .tracking(-2)
                         .monospacedDigit()
                         .contentTransition(.numericText())
                         .minimumScaleFactor(0.6)
@@ -257,7 +282,7 @@ struct StationDetailView: View {
                         .font(.footnote).foregroundStyle(Theme.inkSecondary)
                 }
             }
-            if let a = model.anomaly(at: now) {
+            if drivers(now) == nil, let a = model.anomaly(at: now) {
                 Chip(text: Phrase.anomaly(a, unit), style: a >= 0.03 ? .swell : (a <= -0.03 ? .harbor : .neutral))
             }
         }
@@ -319,48 +344,26 @@ private struct LoadingHero: View {
     }
 }
 
-/// From a bay station to the bay on the map, with this station selected.
-private struct BayEntryCard: View {
-    @Environment(AppEnvironment.self) private var env
-    let station: Station
-    let highLag: TimeInterval?
-
-    private var detail: String {
-        if station.code == SFBay.referenceCode {
-            return "Watch high water travel from the Golden Gate into the South Bay and up to Carquinez Strait, on the map."
-        }
-        if let lag = highLag {
-            return "High water here comes \(Fmt.lagSpoken(lag)) than at San Francisco. Watch the tide move through the bay on the map."
-        }
-        return "Watch the tide move through the bay on the map, with this station's timing against San Francisco."
-    }
+/// A full-width row that opens something.
+private struct LinkRow: View {
+    let title: String
+    var detail: String?
 
     var body: some View {
-        Button {
-            env.router.showBay(code: station.code)
-        } label: {
-            HStack(alignment: .center, spacing: 14) {
-                Image(systemName: "water.waves")
-                    .font(.title3)
-                    .foregroundStyle(Theme.harbor)
-                    .frame(width: 40, height: 40)
-                    .background(Theme.surface, in: Circle())
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("San Francisco Bay").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.body).foregroundStyle(Theme.ink)
+                if let detail {
                     Text(detail).font(.footnote).foregroundStyle(Theme.inkSecondary)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer(minLength: 0)
-                Image(systemName: "map").font(.footnote.weight(.semibold)).foregroundStyle(Theme.harbor)
-                    .accessibilityHidden(true)
             }
-            .padding(14)
-            .background(Theme.neutralWash, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .contentShape(Rectangle())
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.inkSecondary).accessibilityHidden(true)
         }
-        .buttonStyle(.plain)
-        .accessibilityHint("Shows the bay's tides on the map")
+        .padding(.vertical, 10)
+        .frame(minHeight: 50)
+        .contentShape(Rectangle())
     }
 }

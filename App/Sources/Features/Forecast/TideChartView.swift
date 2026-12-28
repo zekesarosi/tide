@@ -532,8 +532,25 @@ extension ChartData {
             plot.fill(band, with: .color(Theme.swellBand.opacity(0.24)))
         }
 
-        // Tide table, dashed; the dashes stay put on the data as it moves.
+        // Between the tide table and the level: the water weather and the sea add or take.
         let tablePts = points(table, start: start, end: end, w: w, X: X, Y: Y, thin: .envelope)
+        if thin < 1 {
+            for (line, strength) in [(observed.prefix(before: cut + 1), 0.62), (forecast, 0.34)] {
+                let pts = points(line, start: start, end: end, w: w, X: X, Y: Y, thin: .envelope)
+                guard pts.count > 1 else { continue }
+                let back = pts.compactMap { p in table.value(at: start + Double(p.x) / xs, maxGap: 7_200).map { CGPoint(x: p.x, y: Y($0)) } }
+                guard back.count > 1 else { continue }
+                var extra = Path()
+                extra.move(to: pts[0])
+                Self.appendCurve(&extra, pts)
+                extra.addLine(to: back[back.count - 1])
+                Self.appendCurve(&extra, back, reversed: true)
+                extra.closeSubpath()
+                plot.fill(extra, with: .color(Theme.harbor.opacity(strength * (1 - thin))))
+            }
+        }
+
+        // Tide table, dashed; the dashes stay put on the data as it moves.
         if tablePts.count > 1 {
             var p = Path()
             p.move(to: tablePts[0])

@@ -61,7 +61,16 @@ Highlights:
   around the amphidromes; the points under the Moon and Sun are marked.
   Isolate M2, S2, N2, K1 or O1 to see each one's cotidal lines, and tap the sea
   to read the tide there, with a link to the nearest gauge. Turn it on with the
-  map's "Ocean tide" button, or `tideforecast://globe`.
+  map's "Ocean" menu, or `tideforecast://globe`.
+* **What is moving the water.** San Francisco's screen (and Sausalito's, which
+  follows it) says how far the water is from the tide table and why, and opens a
+  full-screen section through the causes: sea-level rise, the ocean and El Niño,
+  weather, and what isn't explained, dragged from two weeks ago to a week ahead.
+  It needs the shared backend's `drivers` feed; other stations, and builds
+  without it, keep the on-device explanation.
+* **Sea height from space.** NOAA's daily satellite map of the Pacific against
+  the 1993–2012 average, over the last three months: in that page, and on the
+  Map tab ("Ocean" menu). Too coarse for the bay itself.
 * **Context.** NWS coastal flood and storm surge alerts are shown. When a tropical
   cyclone is within 1,000 km, uncertainty is inflated and a warning appears.
   Statistical surge models are unreliable in hurricanes, so the app defers to NHC.

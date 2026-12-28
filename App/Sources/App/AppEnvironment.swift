@@ -17,6 +17,8 @@ final class AppEnvironment {
     /// San Francisco Bay analysis, loaded when the map first shows the bay.
     let bay = BayModel()
     let router = AppRouter()
+    /// Why San Francisco's water is above or below the tide table.
+    let drivers: DriversStore
     /// Morning summary notifications.
     let morning: MorningNotifier
 
@@ -28,6 +30,7 @@ final class AppEnvironment {
         credentials = AppGroup.credentials()
         service = AppGroup.makeService(identity: identity, credentials: credentials)
         forecasts = ForecastRepository(service: service)
+        drivers = DriversStore(api: service.api)
         settings = AppSettings()
         stations = StationStore()
         location = LocationProvider()

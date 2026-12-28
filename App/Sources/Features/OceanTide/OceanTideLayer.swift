@@ -69,15 +69,12 @@ final class OceanTideLayer: MLNCustomStyleLayer {
 
     private var device: MTLDevice?
     private var fieldPipeline: MTLComputePipelineState?
-    private var drawPipeline: (key: String, state: MTLRenderPipelineState, reads: Bool)?
-    private var library: MTLLibrary?
+    private var drawPipeline: WaterPassPipeline?
     private var depthIgnore: MTLDepthStencilState?
     private var sampler: MTLSamplerState?
     private var atlasTexture: MTLTexture?
     private var fieldTexture: MTLTexture?
     private var landTexture: MTLTexture?
-    /// Apple GPUs read the map's pixel in the shader; elsewhere (an older simulator) the land mask stands in.
-    private var readsFramebuffer = false
     private var uniforms = OceanTideUniforms()
 
     init(model: OceanTideModel, atlas: TideAtlas, land: LandMask) {
@@ -108,14 +105,12 @@ final class OceanTideLayer: MLNCustomStyleLayer {
         sd.sAddressMode = .repeat
         sd.tAddressMode = .clampToEdge
         self.device = device
-        self.library = library
+        drawPipeline = WaterPassPipeline(device: device, library: library, label: "Ocean tide", fragment: "oceantide_fragment")
         fieldPipeline = fp
         depthIgnore = device.makeDepthStencilState(descriptor: d)
         sampler = device.makeSamplerState(descriptor: sd)
         atlasTexture = Self.makeAtlasTexture(device: device, atlas: atlas)
         fieldTexture = Self.makeFieldTexture(device: device, atlas: atlas)
-        readsFramebuffer = device.supportsFamily(.apple4)
-        if !readsFramebuffer { landTexture = Self.makeLandTexture(device: device, land: land) }
     }
 
     override func willMove(from mapView: MLNMapView) {
@@ -198,51 +193,22 @@ final class OceanTideLayer: MLNCustomStyleLayer {
         return U
     }
 
-    /// The draw pipeline for the map's pass (its formats can change with the drawable).
+    /// The draw pipeline for the map's pass.
     private func pipeline(for pass: MTLRenderPassDescriptor) -> (state: MTLRenderPipelineState, reads: Bool)? {
-        guard let device, let library, let colour = pass.colorAttachments[0].texture else { return nil }
-        let depth = pass.depthAttachment.texture?.pixelFormat ?? .invalid
-        let stencil = pass.stencilAttachment.texture?.pixelFormat ?? .invalid
-        let key = "\(colour.pixelFormat.rawValue)|\(colour.sampleCount)|\(depth.rawValue)|\(stencil.rawValue)"
-        if let p = drawPipeline, p.key == key { return (p.state, p.reads) }
-        func make(reads: Bool) -> MTLRenderPipelineState? {
-            let d = MTLRenderPipelineDescriptor()
-            d.label = "Ocean tide"
-            d.vertexFunction = library.makeFunction(name: "oceantide_vertex")
-            d.fragmentFunction = library.makeFunction(name: reads ? "oceantide_fragment" : "oceantide_fragment_masked")
-            d.colorAttachments[0].pixelFormat = colour.pixelFormat
-            d.rasterSampleCount = colour.sampleCount
-            d.depthAttachmentPixelFormat = depth
-            d.stencilAttachmentPixelFormat = stencil
-            if !reads {
-                let c = d.colorAttachments[0]!
-                c.isBlendingEnabled = true
-                c.sourceRGBBlendFactor = .one
-                c.destinationRGBBlendFactor = .oneMinusSourceAlpha
-                c.sourceAlphaBlendFactor = .zero
-                c.destinationAlphaBlendFactor = .one
-            }
-            return try? device.makeRenderPipelineState(descriptor: d)
-        }
-        if readsFramebuffer, let s = make(reads: true) {
-            drawPipeline = (key, s, true)
-        } else {
-            if landTexture == nil { landTexture = Self.makeLandTexture(device: device, land: land) }
-            guard let s = make(reads: false) else { return nil }
-            drawPipeline = (key, s, false)
-        }
-        return drawPipeline.map { ($0.state, $0.reads) }
+        guard let device, let p = drawPipeline?.state(for: pass) else { return nil }
+        if !p.reads, landTexture == nil { landTexture = Self.makeLandTexture(device: device, land: land) }
+        return p
     }
 
     /// A colour as the map's pass holds it (linear, if the drawable is sRGB).
-    private static func asDrawn(_ c: SIMD3<Float>, _ pass: MTLRenderPassDescriptor) -> SIMD3<Float> {
+    static func asDrawn(_ c: SIMD3<Float>, _ pass: MTLRenderPassDescriptor) -> SIMD3<Float> {
         let f = pass.colorAttachments[0].texture?.pixelFormat
         guard f == .bgra8Unorm_srgb || f == .rgba8Unorm_srgb else { return c }
         func lin(_ v: Float) -> Float { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
         return SIMD3(lin(c.x), lin(c.y), lin(c.z))
     }
 
-    private static func float(_ m: simd_double4x4) -> simd_float4x4 {
+    static func float(_ m: simd_double4x4) -> simd_float4x4 {
         simd_float4x4(columns: (SIMD4<Float>(m.columns.0), SIMD4<Float>(m.columns.1),
                                 SIMD4<Float>(m.columns.2), SIMD4<Float>(m.columns.3)))
     }
@@ -291,5 +257,59 @@ final class OceanTideLayer: MLNCustomStyleLayer {
             t.replace(region: MTLRegionMake2D(0, 0, land.width, land.height), mipmapLevel: 0, withBytes: raw.baseAddress!, bytesPerRow: land.width)
         }
         return t
+    }
+}
+
+/// The pipeline of a full-screen pass that recolours the map's water, in the
+/// formats of the map's own pass (they can change with the drawable). Apple
+/// GPUs read the map's pixel in the shader; elsewhere (an older simulator) the
+/// `_masked` function goes by the land mask instead, and is blended.
+@MainActor
+final class WaterPassPipeline {
+    private let device: MTLDevice, library: MTLLibrary, label: String, fragment: String
+    private var made: (key: String, state: MTLRenderPipelineState, reads: Bool)?
+    private var readsFramebuffer: Bool
+
+    init(device: MTLDevice, library: MTLLibrary, label: String, fragment: String) {
+        self.device = device
+        self.library = library
+        self.label = label
+        self.fragment = fragment
+        readsFramebuffer = device.supportsFamily(.apple4)
+    }
+
+    func state(for pass: MTLRenderPassDescriptor) -> (state: MTLRenderPipelineState, reads: Bool)? {
+        guard let colour = pass.colorAttachments[0].texture else { return nil }
+        let depth = pass.depthAttachment.texture?.pixelFormat ?? .invalid
+        let stencil = pass.stencilAttachment.texture?.pixelFormat ?? .invalid
+        let key = "\(colour.pixelFormat.rawValue)|\(colour.sampleCount)|\(depth.rawValue)|\(stencil.rawValue)"
+        if let p = made, p.key == key { return (p.state, p.reads) }
+        func make(reads: Bool) -> MTLRenderPipelineState? {
+            let d = MTLRenderPipelineDescriptor()
+            d.label = label
+            d.vertexFunction = library.makeFunction(name: "oceantide_vertex")
+            d.fragmentFunction = library.makeFunction(name: reads ? fragment : fragment + "_masked")
+            d.colorAttachments[0].pixelFormat = colour.pixelFormat
+            d.rasterSampleCount = colour.sampleCount
+            d.depthAttachmentPixelFormat = depth
+            d.stencilAttachmentPixelFormat = stencil
+            if !reads {
+                let c = d.colorAttachments[0]!
+                c.isBlendingEnabled = true
+                c.sourceRGBBlendFactor = .one
+                c.destinationRGBBlendFactor = .oneMinusSourceAlpha
+                c.sourceAlphaBlendFactor = .zero
+                c.destinationAlphaBlendFactor = .one
+            }
+            return try? device.makeRenderPipelineState(descriptor: d)
+        }
+        if readsFramebuffer, let s = make(reads: true) {
+            made = (key, s, true)
+        } else if let s = make(reads: false) {
+            made = (key, s, false)
+        } else {
+            return nil
+        }
+        return made.map { ($0.state, $0.reads) }
     }
 }

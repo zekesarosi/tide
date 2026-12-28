@@ -32,5 +32,11 @@ TIDE_BAY_LIVE_URL =
 // Secrets.xcconfig, like TIDE_BAY_LIVE_URL.
 TIDE_SURGE_FEED_URL =
 
+// Why San Francisco's water is above or below the tide table, by cause, and the
+// satellite map of the Pacific: files of the shared backend (backend/README.md).
+// Empty = the on-device explanation, no map. Set them in Secrets.xcconfig.
+TIDE_DRIVERS_URL =
+TIDE_SEA_HEIGHT_URL =
+
 // Local, untracked overrides (see Secrets.example.xcconfig).
 #include? "Secrets.xcconfig"

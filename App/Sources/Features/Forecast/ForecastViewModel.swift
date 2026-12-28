@@ -114,9 +114,9 @@ final class ForecastViewModel {
 
     func nextEvents(after now: Date) -> [ForecastEvent] { forecast?.nextEvents(after: now) ?? [] }
 
-    /// The highest forecast high water from `now` to the horizon.
-    func peakEvent(after now: Date) -> ForecastEvent? {
-        forecast?.events.filter { $0.kind == .high && $0.date > now }.max { $0.total < $1.total }
+    /// The highest forecast high water in the `span` after `now` (under a week, so its weekday names one day).
+    func peakEvent(after now: Date, within span: TimeInterval) -> ForecastEvent? {
+        forecast?.events.filter { $0.kind == .high && $0.date > now && $0.date < now + span }.max { $0.total < $1.total }
     }
 
     /// The water level to headline at `now`, and whether a recent gauge reading backs it.

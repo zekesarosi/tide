@@ -192,3 +192,39 @@ fragment float4 oceantide_fragment_masked(OceanOut in [[stage_in]],
     if (a <= 0) return float4(0);
     return float4(oceanColour(ll, U, field, atlas, s) * a, a);
 }
+
+// MARK: Satellite sea height (SeaHeightLayer)
+
+/// The frame's colour at a point, and in w how far there is data for it.
+static float4 seaHeightColour(float2 ll, constant OceanTideUniforms &U, texture2d<float> heights, sampler s) {
+    float2 uv = atlasUV(ll, U);
+    if (any(uv < 0.0) || any(uv > 1.0)) return float4(0);
+    float4 c = heights.sample(s, uv);
+    // Out to nothing at the edge of the grid.
+    float2 edge = min(uv, 1.0 - uv) * U.gridN.xy;
+    float a = c.a * smoothstep(0.5, 4.0, min(edge.x, edge.y));
+    return float4(c.rgb / max(c.a, 1e-3), a * U.params.w);
+}
+
+fragment float4 seaheight_fragment(OceanOut in [[stage_in]], float4 dst [[color(0)]],
+                                   constant OceanTideUniforms &U [[buffer(1)]],
+                                   texture2d<float> heights [[texture(0)]],
+                                   sampler s [[sampler(0)]]) {
+    float w = 1.0 - smoothstep(U.water.w * 0.12, U.water.w * 0.55, distance(dst.rgb, U.water.rgb));
+    float2 ll;
+    if (w <= 0 || !mapPoint(in.position, U, ll)) return dst;
+    float4 c = seaHeightColour(ll, U, heights, s);
+    return float4(mix(dst.rgb, c.rgb, w * c.a), dst.a);
+}
+
+fragment float4 seaheight_fragment_masked(OceanOut in [[stage_in]],
+                                          constant OceanTideUniforms &U [[buffer(1)]],
+                                          texture2d<float> heights [[texture(0)]],
+                                          texture2d<float> land [[texture(2)]],
+                                          sampler s [[sampler(0)]]) {
+    float2 ll;
+    if (!mapPoint(in.position, U, ll)) return float4(0);
+    float4 c = seaHeightColour(ll, U, heights, s);
+    float a = (1.0 - smoothstep(0.35, 0.65, land.sample(s, landUV(ll)).r)) * c.a;
+    return float4(c.rgb * a, a);
+}

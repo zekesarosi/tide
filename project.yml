@@ -68,6 +68,9 @@ targets:
         TideBayLiveURL: $(TIDE_BAY_LIVE_URL)
         # Golden Gate surge model (surge-feed.json); empty = on-device surge model only.
         TideSurgeFeedURL: $(TIDE_SURGE_FEED_URL)
+        # Why the water is high (drivers-9414290.json) and the satellite map (pacific-ssh.deflate); empty = neither.
+        TideDriversURL: $(TIDE_DRIVERS_URL)
+        TideSeaHeightURL: $(TIDE_SEA_HEIGHT_URL)
     settings:
       base:
         PRODUCT_NAME: TideForecast

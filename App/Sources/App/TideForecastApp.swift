@@ -10,6 +10,7 @@ struct TideForecastApp: App {
             RootView()
                 .environment(environment)
                 .environment(environment.settings)
+                .environment(environment.drivers)
                 .environment(environment.stations)
                 .environment(environment.location)
                 .task { await environment.stations.load(service: environment.service) }
