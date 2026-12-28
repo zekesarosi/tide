@@ -13,8 +13,8 @@ struct WhyView: View {
 
     /// The hour under the finger; nil: now.
     @State private var picked: Int?
-    /// Scrolled off the picture, the bar needs a background to be read.
-    @State private var pastStrata = false
+    /// Once anything moves under the bar, it needs a background to be read.
+    @State private var scrolled = false
     private let nowIndex: Int
 
     init(drivers: TideDrivers, metric: Bool, tz: TimeZone, now: Date) {
@@ -37,8 +37,8 @@ struct WhyView: View {
                 rest
             }
         }
-        .clearTopEdge(!pastStrata)
-        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > $0.containerSize.height * 0.7 } action: { _, past in pastStrata = past }
+        .clearTopEdge(!scrolled)
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 12 } action: { _, now in scrolled = now }
         .ignoresSafeArea(edges: .top)
         .background(Theme.surface)
         .navigationTitle("What is moving the water")
@@ -51,7 +51,7 @@ struct WhyView: View {
                 ToolbarItem(placement: .topBarTrailing) { Button("Now") { picked = nil } }
             }
         }
-        .toolbarBackground(pastStrata ? .visible : .hidden, for: .navigationBar)
+        .toolbarBackground(scrolled ? .visible : .hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
         .task { await store.loadPacific() }
     }
