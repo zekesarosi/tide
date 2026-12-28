@@ -33,6 +33,10 @@ struct StationMapView: View {
     // The ocean tide, worldwide
     @State private var ocean = OceanTideModel()
     @AppStorage("showsOceanTide") private var oceanTideOn = false
+    // The satellites' sea height over the Pacific
+    @AppStorage("showsSeaHeight") private var seaHeightOn = false
+    /// The frame shown; nil: the latest.
+    @State private var seaPosition: Double?
 
     private var bay: BayModel { env.bay }
     private var viewport: MapViewport { map.viewport }
@@ -64,6 +68,14 @@ struct StationMapView: View {
         oceanTideOn && !inBay && !waterOn && OceanTideLayer.opacity(zoom: viewport.zoom) > 0.5
     }
 
+    private var seaPanelOn: Bool {
+        seaHeightOn && !inBay && !waterOn && OceanTideLayer.opacity(zoom: viewport.zoom) > 0.5
+    }
+
+    private func showSeaHeight() {
+        map.setSeaHeight(visible: seaHeightOn, frame: env.drivers.pacific?.index(at: seaPosition) ?? 0)
+    }
+
     var body: some View {
         TideMap(controller: map)
             .ignoresSafeArea()
@@ -92,6 +104,9 @@ struct StationMapView: View {
                             oceanTideOn = false
                         }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else if seaPanelOn {
+                        SeaHeightPanel(store: env.drivers, metric: settings.unit != .feet, position: $seaPosition) { seaHeightOn = false }
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
                 .padding(.horizontal)
@@ -99,6 +114,7 @@ struct StationMapView: View {
                 .animation(reduceMotion ? nil : .snappy, value: inBay)
                 .animation(reduceMotion ? nil : .snappy, value: waterOn)
                 .animation(reduceMotion ? nil : .snappy, value: oceanPanelOn)
+                .animation(reduceMotion ? nil : .snappy, value: seaPanelOn)
             }
             .sheet(isPresented: $showingBayDetails) {
                 if let a = bay.analysis, let day = bay.day {
@@ -133,7 +149,14 @@ struct StationMapView: View {
                 placeOnUserOnce()
             }
             .onChange(of: env.router.oceanTideRequest) { consumeOceanTideRequest() }
-            .onChange(of: oceanTideOn, initial: true) { map.setOceanTide(visible: oceanTideOn) }
+            .onChange(of: oceanTideOn, initial: true) {
+                map.setOceanTide(visible: oceanTideOn)
+                if oceanTideOn { seaHeightOn = false }
+            }
+            .modifier(SeaHeightOnMap(on: seaHeightOn, position: seaPosition, store: env.drivers, map: map) {
+                showSeaHeight()
+                if seaHeightOn { oceanTideOn = false }
+            })
             .onChange(of: oceanPanelOn, initial: true) {
                 // The tide plays while its panel is up.
                 ocean.playing = oceanPanelOn && !reduceMotion
@@ -187,18 +210,30 @@ struct StationMapView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
-            Button {
-                oceanTideOn.toggle()
-                // Turned on from close in: out to where the ocean's tide reads.
-                if oceanTideOn, viewport.zoom > OceanTideLayer.fadeZooms.lowerBound - 1.5 {
-                    map.fly(to: viewport.center, zoom: 3, duration: reduceMotion ? 0 : 1.2)
+            if env.drivers.hasPacificFeed {
+                Menu {
+                    Toggle("Tide", systemImage: "moon", isOn: Binding(get: { oceanTideOn }, set: { oceanTideOn = $0; if $0 { zoomToOcean() } }))
+                    Toggle("Sea height", systemImage: "globe.americas", isOn: Binding(get: { seaHeightOn }, set: { on in
+                        seaHeightOn = on
+                        if on { zoomToOcean(pacific: true) }
+                    }))
+                } label: {
+                    Label("Ocean", systemImage: oceanTideOn || seaHeightOn ? "globe.americas.fill" : "globe.americas")
+                        .labelStyle(.titleAndIcon)
+                        .font(.subheadline.weight(.semibold))
                 }
-            } label: {
-                Label("Ocean tide", systemImage: oceanTideOn ? "moon.circle.fill" : "moon.circle")
-                    .labelStyle(.titleAndIcon)
-                    .font(.subheadline.weight(.semibold))
+                .accessibilityLabel("Ocean layers")
+            } else {
+                Button {
+                    oceanTideOn.toggle()
+                    if oceanTideOn { zoomToOcean() }
+                } label: {
+                    Label("Ocean tide", systemImage: oceanTideOn ? "moon.circle.fill" : "moon.circle")
+                        .labelStyle(.titleAndIcon)
+                        .font(.subheadline.weight(.semibold))
+                }
+                .accessibilityLabel(oceanTideOn ? "Hide the ocean tide" : "Show the ocean tide worldwide")
             }
-            .accessibilityLabel(oceanTideOn ? "Hide the ocean tide" : "Show the ocean tide worldwide")
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
             if waterOn {
@@ -219,6 +254,16 @@ struct StationMapView: View {
             } label: {
                 Label("My location", systemImage: "location")
             }
+        }
+    }
+
+    /// Turned on from close in: out to where the ocean reads.
+    private func zoomToOcean(pacific: Bool = false) {
+        if pacific {
+            selectedID = nil
+            map.fly(to: CLLocationCoordinate2D(latitude: 2, longitude: -145), zoom: 1.6, duration: reduceMotion ? 0 : 1.2)
+        } else if viewport.zoom > OceanTideLayer.fadeZooms.lowerBound - 1.5 {
+            map.fly(to: viewport.center, zoom: 3, duration: reduceMotion ? 0 : 1.2)
         }
     }
 
@@ -404,5 +449,26 @@ struct StationMapView: View {
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Loads the satellite map once it's turned on, and keeps the layer on the chosen day.
+private struct SeaHeightOnMap: ViewModifier {
+    let on: Bool
+    let position: Double?
+    let store: DriversStore
+    let map: TideMapController
+    let show: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: on, initial: true) { show() }
+            .onChange(of: position) { show() }
+            .task(id: on) { if on { await store.loadPacific() } }
+            .task(id: on && store.pacific != nil && map.styleLoaded) {
+                guard on, let p = store.pacific, map.styleLoaded else { return }
+                show()
+                map.attachSeaHeight(p)
+            }
     }
 }

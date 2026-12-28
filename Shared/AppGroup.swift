@@ -55,10 +55,19 @@ enum AppGroup {
     /// The Golden Gate model's feed (Info.plist `TideSurgeFeedURL`, from
     /// Config/App.xcconfig); nil: the on-device surge model everywhere.
     /// Debug builds also take `-SurgeFeedURL <url>`.
-    static var surgeFeedURL: URL? {
-        var raw = plistString("TideSurgeFeedURL")
+    static var surgeFeedURL: URL? { feedURL("SurgeFeedURL") }
+
+    /// What pushes San Francisco's water, by cause (Info.plist `TideDriversURL`); nil: the on-device explanation.
+    static var driversURL: URL? { feedURL("DriversURL") }
+
+    /// Satellite sea height over the Pacific (Info.plist `TideSeaHeightURL`); nil: no map.
+    static var seaHeightURL: URL? { feedURL("SeaHeightURL") }
+
+    /// Info.plist `Tide<name>`; debug builds also take `-<name> <url>`.
+    private static func feedURL(_ name: String) -> URL? {
+        var raw = plistString("Tide" + name)
         #if DEBUG
-        if let s = UserDefaults.standard.string(forKey: "SurgeFeedURL"), !s.isEmpty { raw = s }
+        if let s = UserDefaults.standard.string(forKey: name), !s.isEmpty { raw = s }
         #endif
         guard let raw, let url = URL(string: raw), url.scheme == "https" || url.scheme == "http" else { return nil }
         return url

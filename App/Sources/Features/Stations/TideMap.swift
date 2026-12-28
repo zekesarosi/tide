@@ -63,6 +63,10 @@ final class TideMapController: NSObject, MLNMapViewDelegate {
     @ObservationIgnored private var oceanLayer: OceanTideLayer?
     @ObservationIgnored private var oceanModel: OceanTideModel?
     @ObservationIgnored private var showsOceanTide = false
+    @ObservationIgnored private var seaLayer: SeaHeightLayer?
+    @ObservationIgnored private var seaHeight: PacificSeaHeight?
+    @ObservationIgnored private var seaFrame = 0
+    @ObservationIgnored private var showsSeaHeight = false
 
     static let lightStyle = URL(string: "https://tiles.openfreemap.org/styles/positron")!
     static let bayCodes = Set(SFBay.stations.map(\.code))
@@ -175,6 +179,25 @@ final class TideMapController: NSObject, MLNMapViewDelegate {
         oceanLayer?.isVisible = visible
     }
 
+    // MARK: Satellite sea height
+
+    func attachSeaHeight(_ pacific: PacificSeaHeight) {
+        seaHeight = pacific
+        guard seaLayer == nil, let style = mapView?.style else { return }
+        let layer = SeaHeightLayer(pacific: pacific, frame: seaFrame)
+        layer.palette = dark ? .dark : .light
+        layer.isVisible = showsSeaHeight
+        if let water = style.layer(withIdentifier: "water") { style.insertLayer(layer, above: water) } else { style.addLayer(layer) }
+        seaLayer = layer
+    }
+
+    func setSeaHeight(visible: Bool, frame: Int) {
+        showsSeaHeight = visible
+        seaFrame = frame
+        seaLayer?.isVisible = visible
+        seaLayer?.frame = frame
+    }
+
     /// The ocean tide shows on screen (on, and not zoomed in past it).
     private var oceanTideShowing: Bool {
         guard showsOceanTide, oceanLayer != nil, let m = mapView else { return false }
@@ -233,6 +256,8 @@ final class TideMapController: NSObject, MLNMapViewDelegate {
         // A reloaded style (dark mode) drops the ocean tide with everything else.
         oceanLayer = nil
         if let model = oceanModel { attachOceanTide(model: model) }
+        seaLayer = nil
+        if let p = seaHeight { attachSeaHeight(p) }
         styleLoaded = true
         publish(mapView, force: true)
     }
