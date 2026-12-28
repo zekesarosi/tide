@@ -107,7 +107,7 @@ final class SnapshotTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let cache = StationCatalogCache(url: url)
         XCTAssertNil(cache.load())
-        let st = [Station(source: .noaaCoops, code: "9414290", name: "San Francisco", latitude: 37.8, longitude: -122.47)]
+        let st = [Station(source: .noaaCoops, code: "8518750", name: "The Battery", latitude: 40.7, longitude: -74.01)]
         try cache.save(st, at: now)
         let loaded = try XCTUnwrap(cache.load())
         XCTAssertEqual(loaded.stations, st)

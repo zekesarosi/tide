@@ -19,6 +19,17 @@ final class DelayedStationTests: XCTestCase {
         XCTAssertNil(DelayedStation.following(sf))
     }
 
+    /// The widget and the app read the same cached list, which may be from before Sausalito.
+    func testOldCachedListGainsSausalitoInOrder() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let cache = StationCatalogCache(url: url)
+        var seattle = sf
+        (seattle.code, seattle.name, seattle.region) = ("9447130", "Seattle", "WA")
+        try cache.save([sf, seattle])
+        XCTAssertEqual(cache.load()?.stations.map(\.name), ["San Francisco", "Sausalito", "Seattle"])
+    }
+
     /// Shifting the phases is shifting the clock, to well under a millimetre.
     func testDelayedTideIsTheSameCurveLater() throws {
         let c = try NOAACoopsDecoding.harmonicConstituents(from: Fixtures.data("harcon_9414290"))

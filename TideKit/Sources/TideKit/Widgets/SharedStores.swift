@@ -69,7 +69,10 @@ public struct StationCatalogCache: Sendable {
 
     public func load() -> (saved: Date, stations: [Station])? {
         guard let data = try? Data(contentsOf: url), let f = try? JSONDecoder().decode(File.self, from: data) else { return nil }
-        return (f.saved, f.stations)
+        // Lists saved before a delayed station existed lack it, for as long as the app keeps them.
+        let all = DelayedStation.adding(to: f.stations)
+        guard all.count > f.stations.count else { return (f.saved, f.stations) }
+        return (f.saved, all.sorted { ($0.region ?? "", $0.name) < ($1.region ?? "", $1.name) })
     }
 
     public func save(_ stations: [Station], at date: Date = Date()) throws {
