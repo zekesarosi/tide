@@ -3,6 +3,8 @@
 #   backend/deploy.sh PROJECT_ID [REGION]          needs gcloud, signed in, and billing on for the project
 # Makes: a public-read bucket PROJECT_ID-feeds, a container job "tide-backend", a scheduler entry that starts it every
 # 15 minutes, and three service accounts: one may write to the bucket, one may only start the job, one builds the image.
+# To keep another service's forecasts for comparison (jobs/compare.py), set COMPARE_URL to its API when running this: it makes a
+# second, private bucket PROJECT_ID-private. Once on, later runs of this script keep it on.
 # Commercial Open-Meteo use: put the key in Secret Manager as OPEN_METEO_API_KEY first, and it is passed to the job.
 set -euo pipefail
 P="${1:?project id}" R="${2:-us-west1}" HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -29,6 +31,18 @@ done
 retry g storage buckets add-iam-policy-binding "gs://$B" --member "serviceAccount:$RUNNER" --role roles/storage.objectAdmin
 retry g storage buckets add-iam-policy-binding "gs://$B" --member allUsers --role roles/storage.legacyObjectReader   # read a file, not list them
 retry g projects add-iam-policy-binding "$P" --member "serviceAccount:$BUILDER" --role roles/cloudbuild.builds.builder --condition None
+
+env="STORE=gs://$B"
+COMPARE_URL="${COMPARE_URL:-$(g run jobs describe tide-backend --region "$R" --format json 2>/dev/null | python3 -c '
+import json, sys
+c = json.load(sys.stdin)["spec"]["template"]["spec"]["template"]["spec"]["containers"][0]
+print(next((e["value"] for e in c.get("env", []) if e["name"] == "COMPARE_URL"), ""))' 2>/dev/null || true)}"
+if [ -n "$COMPARE_URL" ]; then
+    V="$P-private"
+    g storage buckets describe "gs://$V" >/dev/null 2>&1 || retry g storage buckets create "gs://$V" --location "$R" --uniform-bucket-level-access --public-access-prevention
+    retry g storage buckets add-iam-policy-binding "gs://$V" --member "serviceAccount:$RUNNER" --role roles/storage.objectAdmin
+    env="$env,PRIVATE_STORE=gs://$V,COMPARE_URL=$COMPARE_URL"
+fi
 
 echo "3/5 Building the container (5 to 10 minutes)"
 ctx="$(mktemp -d)"; trap 'rm -rf "$ctx" "${log:-}"' EXIT
@@ -62,7 +76,7 @@ if g secrets describe OPEN_METEO_API_KEY >/dev/null 2>&1; then
 fi
 # No retries, and a limit just under the 15 minutes between ticks: two never run at once, and the next tick is the retry.
 g run jobs deploy tide-backend --image "$IMG" --region "$R" --service-account "$RUNNER" --cpu 1 --memory 2Gi \
-    --task-timeout 14m --max-retries 0 --set-env-vars "STORE=gs://$B" ${secret[@]+"${secret[@]}"}
+    --task-timeout 14m --max-retries 0 --set-env-vars "$env" ${secret[@]+"${secret[@]}"}
 retry g run jobs add-iam-policy-binding tide-backend --region "$R" --member "serviceAccount:$STARTER" --role roles/run.invoker
 s=(--location "$R" --schedule "*/15 * * * *" --http-method POST --oauth-service-account-email "$STARTER"
    --uri "https://run.googleapis.com/v2/projects/$P/locations/$R/jobs/tide-backend:run")

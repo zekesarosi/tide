@@ -16,6 +16,7 @@ class Job:
     cycle_h: int = 0            # or a model that runs every so many hours,
     offset_s: int = 0           # starting this long after midnight UTC,
     delay_s: int = 0            # and is out this long after the cycle
+    private: bool = False       # its files go to PRIVATE_STORE, not among the published ones
 
 
 def get(url, headers=None, tries=3, timeout=40):

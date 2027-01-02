@@ -1,10 +1,10 @@
 """python3 -m unittest discover backend/test     (needs numpy; no network)"""
-import json, os, struct, subprocess, sys, tempfile, threading, unittest, urllib.parse, zlib
+import gzip, json, os, struct, subprocess, sys, tempfile, threading, unittest, urllib.parse, zlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import numpy as np                                      # noqa: E402
 import run, store                                       # noqa: E402
-from jobs import bay, drivers, forecast, pacific, scores, surge  # noqa: E402
+from jobs import bay, compare, drivers, forecast, pacific, scores, surge  # noqa: E402
 from jobs.base import Job                               # noqa: E402
 
 H = 3600
@@ -518,6 +518,56 @@ class Pacific(unittest.TestCase):
             fails(self.LAST)
             self.blank, self.shift = False, .9
             fails(self.LAST)
+
+
+
+class Compare(unittest.TestCase):
+    NOW = 1.8e9 // 86400 * 86400 + 600
+
+    def serve(self, days=61, fail=None):
+        def get(url, headers=None, tries=3, timeout=40):
+            self.asked.append(url)
+            if fail or url.endswith("/forecast"):
+                raise OSError("secret-host.test")
+            rows = [{"stationId": "9414290", "time": compare.iso(self.NOW - 6 * H + k * 360), "forecastV3": 5.0, "errorV3": 1, "forecastV2": None}
+                    for k in range((days * 24 + 6) * 10)]
+            return gzip.compress(json.dumps(rows + [{"stationId": "1", "time": compare.iso(self.NOW)}]).encode())
+        return get
+
+    def setUp(self):
+        self.asked, self.old = [], (compare.get, run.ALL, dict(os.environ))
+        os.environ["COMPARE_URL"] = "https://secret-host.test/api/"
+        run.ALL = [compare.JOB]
+
+    def tearDown(self):
+        compare.get, run.ALL, env = self.old
+        os.environ.clear()
+        os.environ.update(env)
+
+    def test_kept_privately(self):
+        with tempfile.TemporaryDirectory() as pub, tempfile.TemporaryDirectory() as priv:
+            os.environ["PRIVATE_STORE"] = priv
+            compare.get = self.serve()
+            st = {}
+            self.assertTrue(run.run(compare.JOB, store.Folder(pub), st, self.NOW))
+            self.assertTrue(run.run(compare.JOB, store.Folder(pub), st, self.NOW + 3 * H))
+            self.assertEqual([f for _, _, fs in os.walk(pub) for f in fs], [])
+            self.assertEqual(st["compare"]["files"], [])                        # status.json is public
+            a, b = [json.loads(gzip.decompress(store.Folder(priv).get(p))) for p in store.Folder(priv).list("compare/")]
+            self.assertEqual((a["days"], b["days"], a["run"]), (60, 14, None))
+            self.assertEqual(set(a["rows"][0]), {"time", "forecastV3"})
+            self.assertEqual(len(a["rows"]), 54 * 10 + 1 + 58 * 24)             # 6 h back to 48 h ahead at 6 min, then hourly
+
+    def test_doubtful(self):
+        with tempfile.TemporaryDirectory() as d:
+            compare.get = self.serve(days=3)
+            with self.assertRaises(ValueError):
+                compare.build(store.Folder(d), self.NOW)
+            compare.get = self.serve(fail=True)
+            with self.assertRaises(RuntimeError) as e:
+                compare.build(store.Folder(d), self.NOW)
+            self.assertNotIn("secret-host", str(e.exception))
+            self.assertTrue(e.exception.__suppress_context__)
 
 
 if __name__ == "__main__":

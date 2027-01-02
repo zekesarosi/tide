@@ -16,6 +16,7 @@ is due, so a missed tick is made up at the next one. That is the main difference
 | `v1/ocean/pacific-ssh.deflate` | tide app's map: Pacific sea surface height from satellites, every 5th day of the last 90 and the latest (`jobs/pacific.py`) | daily, when NOAA has it |
 | `v1/tide/scores.json` | how the issued forecasts compared with the gauge, last 60 days (`jobs/scores.py`) | every 6 h |
 | `v1/status.json` | when each was made, and `late` if it is overdue | after each run |
+| *(private bucket)* `compare/...` | another service's forecast as issued, to compare with ours; off unless set up (`jobs/compare.py`, `deploy.sh`) | every 3 h |
 | `archive/...` | every surge forecast issued, the first week of every third water level forecast, and a score sheet a day | |
 
 The Presto's weather feeds (`v1/weather/`) were made here until December 2026. The Presto repo's own backend makes them now;

@@ -18,7 +18,7 @@ class Folder:
     def list(self, prefix):
         """Paths of the files in a folder ("archive/x/") and below."""
         top = os.path.join(self.root, prefix)
-        return sorted(os.path.relpath(os.path.join(d, f), self.root) for d, _, fs in os.walk(top) for f in fs if f.endswith((".json", ".jsonl")))
+        return sorted(os.path.relpath(os.path.join(d, f), self.root) for d, _, fs in os.walk(top) for f in fs if f.endswith((".json", ".jsonl", ".json.gz")))
 
     def put(self, path, data, max_age=300):
         p = os.path.join(self.root, path)

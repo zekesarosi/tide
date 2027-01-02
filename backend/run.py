@@ -46,6 +46,8 @@ def run(job, store, status, now):
     st["tried"] = int(now)
     t = time.monotonic()
     try:
+        if job.private:
+            store = open_store(os.environ["PRIVATE_STORE"])
         files, data = job.build(store, now)
         if not files:
             raise ValueError("nothing built")
